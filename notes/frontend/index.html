@@ -263,12 +263,13 @@
     Alle Striche löschen
   </button>
 </div>
-<!-- KI im Heft: markierte Stelle als Zitat, Fragen dazu, Antwort aufs Blatt -->
+<!-- KI im Heft: frei verschiebbar; markierte Stelle/Bereich als Zitat, Fragen und Aufträge dazu, Antwort aufs Blatt -->
 <div id="ai-panel" class="ai-panel hidden" role="dialog" aria-label="KI">
-  <div class="ai-head">
+  <div class="ai-head" title="Zum Verschieben ziehen · Doppeltipp: zurück in die Ecke">
     <span class="material-symbols-rounded ai-head-ico">auto_awesome</span>
     <strong>KI</strong>
     <select id="ai-model" class="ai-model" title="Modell"></select>
+    <button type="button" id="ai-area" class="hw-panel-btn" title="Bereich auf dem Blatt wählen und dazu fragen"><span class="material-symbols-rounded">crop_free</span></button>
     <button type="button" id="ai-clear" class="hw-panel-btn" title="Neues Gespräch"><span class="material-symbols-rounded">restart_alt</span></button>
     <button type="button" id="ai-close" class="hw-panel-btn" title="Schließen"><span class="material-symbols-rounded">close</span></button>
   </div>
@@ -289,7 +290,7 @@
     <button type="button" id="ai-fill" title="Leere Felder dieser Seite ausfüllen (mit Vorschau)">Blatt ausfüllen</button>
   </div>
   <div class="ai-input-row">
-    <textarea id="ai-input" rows="1" placeholder="Frage zur markierten Stelle…" autocomplete="off"></textarea>
+    <textarea id="ai-input" rows="1" placeholder="Frag was oder sag z. B. „füll 3 auch aus“…" autocomplete="off"></textarea>
     <button type="button" id="ai-send" class="ai-send" title="Senden"><span class="material-symbols-rounded">send</span></button>
   </div>
 </div>
@@ -424,6 +425,9 @@
   </button>
   <button id="btn-calc" class="icon-btn" type="button" title="Rechner &amp; Umrechner">
     <span class="material-symbols-rounded">calculate</span>
+  </button>
+  <button id="btn-ai" class="icon-btn" type="button" title="KI-Fenster: fragen, Bereich wählen, Blatt ausfüllen lassen">
+    <span class="material-symbols-rounded">auto_awesome</span>
   </button>
   <button id="btn-hw-panel" class="icon-btn hidden" type="button" title="Aufgabe &amp; Material: Bilder, Buchseiten, Fotos">
     <span class="material-symbols-rounded">assignment</span>

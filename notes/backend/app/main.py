@@ -838,7 +838,7 @@ async def ai_status(me: dict = Depends(get_current_person)) -> dict:
 
 @app.get("/api/ai/models")
 async def ai_models(me: dict = Depends(get_current_person)) -> dict:
-    return {"ok": True, "models": await ai.models(), "defaultModel": ai.DEFAULT_MODEL}
+    return {"ok": True, "models": await ai.models(with_ida=bool(me.get("isAdmin"))), "defaultModel": ai.DEFAULT_MODEL}
 
 
 @app.post("/api/ai/ask")
@@ -848,7 +848,9 @@ async def ai_ask(request: Request, me: dict = Depends(get_current_person)) -> di
     if not isinstance(turns, list) or not turns:
         raise HTTPException(status_code=400, detail="turns required")
     async with _ai_sem:
-        res = await ai.ask(turns, body.get("model"), bool(body.get("json")))
+        res = await ai.ask(
+            turns, body.get("model"), bool(body.get("json")), str(body.get("mode") or ""), allow_ida=bool(me.get("isAdmin"))
+        )
     if not res.get("ok"):
         ai.log.info("KI-Anfrage fehlgeschlagen: %s %s", res.get("error"), str(res.get("detail"))[:200])
     return res

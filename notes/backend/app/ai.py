@@ -1,4 +1,8 @@
-"""KI im Heft (Gemini): Fragen zu einer markierten Stelle beantworten.
+"""KI im Heft: Fragen zu einer markierten Stelle beantworten, Blaetter ausfuellen.
+
+Zwei Quellen: Gemini (eigener Schluessel) und - nur fuer Admins - die Modelle der IDA-Accounts
+(Claude, Antigravity) ueber IDA (IDA_URL + NOTES_IDA_TOKEN, /api/v1/ext/notes). IDA-Modelle
+tragen hier das Praefix "ida:".
 
 Der Schluessel bleibt hier auf dem Server (GEMINI_API_KEY) und geht nie an den Browser.
 Bild und Text der Markierung kommen vom Geraet, die Antwort geht zurueck. Ohne httpx -
@@ -29,12 +33,55 @@ MAX_IMAGE_CHARS = 8_000_000  # ~6 MB Bild als data-URI
 MAX_TEXT_CHARS = 30_000
 RETRY_STATUS = (429, 500, 502, 503, 504)
 MODEL_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+IDA_PREFIX = "ida:"
+IDA_MODEL_RE = re.compile(r"^[A-Za-z0-9._:/-]{1,80}$")
+IDA_URL = os.environ.get("IDA_URL", "").strip().rstrip("/")
+IDA_TOKEN = os.environ.get("NOTES_IDA_TOKEN", "").strip()
+IDA_TIMEOUT_SEC = 240  # Claude ueber die CLI startet langsamer als Gemini direkt
 
 _models_cache: dict[str, Any] = {"at": 0.0, "list": []}
+_ida_cache: dict[str, Any] = {"at": 0.0, "list": []}
 
 
 def configured() -> bool:
-    return bool(API_KEY)
+    return bool(API_KEY) or ida_configured()
+
+
+def ida_configured() -> bool:
+    return bool(IDA_URL and IDA_TOKEN)
+
+
+def is_ida(model: str | None) -> bool:
+    return str(model or "").startswith(IDA_PREFIX)
+
+
+def _ida_request(path: str, body: dict | None = None, timeout: float = 15) -> dict:
+    req = urllib.request.Request(
+        f"{IDA_URL}/api/v1/ext/notes/{path}",
+        data=json.dumps(body).encode("utf-8") if body is not None else None,
+        headers={"Content-Type": "application/json", "Authorization": f"Bearer {IDA_TOKEN}"},
+        method="POST" if body is not None else "GET",
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:  # noqa: S310
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def _ida_models_sync() -> list[dict[str, str]]:
+    now = time.time()
+    if _ida_cache["list"] and now - _ida_cache["at"] < 600:
+        return _ida_cache["list"]
+    try:
+        data = _ida_request("models")
+    except Exception as err:  # noqa: BLE001
+        log.info("IDA-Modelle nicht abrufbar: %s", err)
+        return _ida_cache["list"] or []
+    out = []
+    for m in data.get("models") or []:
+        mid = str(m.get("id") or "")
+        if mid and IDA_MODEL_RE.match(mid):
+            out.append({"id": IDA_PREFIX + mid, "label": str(m.get("label") or mid) + " (IDA)", "group": "IDA"})
+    _ida_cache.update({"at": now, "list": out})
+    return out
 
 
 def _request(path: str, body: dict | None = None, method: str = "GET") -> dict:
@@ -76,15 +123,51 @@ def _models_sync() -> list[dict[str, str]]:
     return out
 
 
-async def models() -> list[dict[str, str]]:
-    if not configured():
-        return []
-    return await asyncio.get_event_loop().run_in_executor(None, _models_sync)
+async def models(with_ida: bool = False) -> list[dict[str, str]]:
+    loop = asyncio.get_event_loop()
+    out: list[dict[str, str]] = []
+    if API_KEY:
+        out += [{**m, "group": "Gemini"} for m in await loop.run_in_executor(None, _models_sync)]
+    if with_ida and ida_configured():
+        out += await loop.run_in_executor(None, _ida_models_sync)
+    return out
 
 
 def _valid_model(model: str | None) -> str:
     m = (model or "").strip()
     return m if m and MODEL_RE.match(m) else DEFAULT_MODEL
+
+
+def _ida_ask_sync(turns: list[dict[str, Any]], model: str, want_json: bool, system: str) -> dict:
+    sent = []
+    image_done = False
+    # IDA nimmt ein Bild pro Anfrage: das neueste (aktuelle Seite bzw. die Markierung)
+    for t in reversed(turns[-12:]):
+        turn = {"role": "model" if t.get("role") == "model" else "user", "text": str(t.get("text") or "")[:MAX_TEXT_CHARS]}
+        img = t.get("image")
+        if not image_done and isinstance(img, str) and img.startswith("data:image/") and len(img) <= MAX_IMAGE_CHARS:
+            turn["image"] = img
+            image_done = True
+        if turn["text"] or turn.get("image"):
+            sent.append(turn)
+    sent.reverse()
+    if not sent:
+        return {"ok": False, "error": "empty_prompt"}
+    sys_text = system
+    if want_json:
+        sys_text += "\nAntworte ausschliesslich mit dem JSON-Objekt, ohne Codeblock und ohne Text davor oder danach."
+    try:
+        data = _ida_request("ask", {"model": model[len(IDA_PREFIX):], "system": sys_text, "turns": sent}, IDA_TIMEOUT_SEC)
+    except urllib.error.HTTPError as err:
+        return {"ok": False, "error": "api", "detail": f"IDA {err.code}", "status": err.code}
+    except Exception as err:  # noqa: BLE001
+        return {"ok": False, "error": "network", "detail": "IDA nicht erreichbar: " + str(err)[:150]}
+    if not data.get("ok"):
+        err = str(data.get("error") or "api")
+        why = {"limit": "Limit der IDA-Accounts erreicht", "no_account": "kein angemeldeter IDA-Account fuer dieses Modell",
+               "unknown_model": "IDA kennt das Modell nicht"}.get(err, str(data.get("detail") or err))
+        return {"ok": False, "error": "api", "detail": why, "status": 429 if err == "limit" else None}
+    return {"ok": True, "text": str(data.get("text") or "").strip(), "model": model}
 
 
 SYSTEM = (
@@ -115,6 +198,22 @@ FILL_SYSTEM = (
 )
 
 
+CHAT_SYSTEM = (
+    SYSTEM.split("Regeln:")[0]
+    + "Er kann auch Auftraege geben wie 'fuell Aufgabe 2 aus', 'mach weiter' oder 'pruef das'. Dann bekommst du ein Bild der Seite:\n"
+    "leere Felder sind pink umrandet und nummeriert, die Liste der Felder steht im Text.\n"
+    "Antworte IMMER nur mit JSON in genau dieser Form:\n"
+    '{"antwort": "dein Text an Simon", "fills": [{"field": 0, "text": "..."}]}\n'
+    "Regeln:\n"
+    "- 'fills' nur, wenn Simon will, dass du etwas eintraegst/ausfuellst/weitermachst - und nur Felder aus der Liste. Sonst leere Liste.\n"
+    "- Nur Felder ausfuellen, zu denen du die Antwort wirklich kennst. Felder, in denen schon etwas steht, nicht.\n"
+    "- Feldtexte kurz, damit sie in die Zeile passen. Ankreuzfelder: 'x'.\n"
+    "- Soll er pruefen/kontrollieren: sag in 'antwort' klar, was stimmt und was falsch ist (mit Nummer/Aufgabe).\n"
+    "- 'antwort': Deutsch, locker per Du, kurz, ohne Floskeln, kein Markdown mit # oder **. Rechnungen mit kurzem Rechenweg.\n"
+    "- Bist du dir nicht sicher, sag das statt zu raten."
+)
+
+
 def _parts_for(turn: dict[str, Any]) -> list[dict[str, Any]]:
     parts: list[dict[str, Any]] = []
     img = turn.get("image")
@@ -129,14 +228,14 @@ def _parts_for(turn: dict[str, Any]) -> list[dict[str, Any]]:
     return parts
 
 
-def _ask_sync(contents: list[dict[str, Any]], model: str, want_json: bool = False) -> dict:
+def _ask_sync(contents: list[dict[str, Any]], model: str, want_json: bool = False, system: str | None = None) -> dict:
     cfg: dict[str, Any] = {"temperature": 0.4, "maxOutputTokens": 4096}
     if want_json:
         cfg["temperature"] = 0.2
         cfg["maxOutputTokens"] = 8192
         cfg["responseMimeType"] = "application/json"
     body = {
-        "systemInstruction": {"parts": [{"text": FILL_SYSTEM if want_json else SYSTEM}]},
+        "systemInstruction": {"parts": [{"text": system or (FILL_SYSTEM if want_json else SYSTEM)}]},
         "contents": contents,
         "generationConfig": cfg,
     }
@@ -170,9 +269,22 @@ def _ask_sync(contents: list[dict[str, Any]], model: str, want_json: bool = Fals
     return {"ok": False, "error": "api", "detail": last_err}
 
 
-async def ask(turns: list[dict[str, Any]], model: str | None = None, want_json: bool = False) -> dict:
-    """turns: [{role: 'user'|'model', text, image?}] - neuester Eintrag zuletzt."""
-    if not configured():
+async def ask(turns: list[dict[str, Any]], model: str | None = None, want_json: bool = False, mode: str = "", allow_ida: bool = False) -> dict:
+    """turns: [{role: 'user'|'model', text, image?}] - neuester Eintrag zuletzt.
+    mode "chat": die Antwort ist JSON {antwort, fills} - die KI kann im Gespraech Felder ausfuellen."""
+    system = CHAT_SYSTEM if mode == "chat" else (FILL_SYSTEM if want_json else SYSTEM)
+    want_json = want_json or mode == "chat"
+    loop = asyncio.get_event_loop()
+    if is_ida(model):
+        if not allow_ida:
+            return {"ok": False, "error": "forbidden", "detail": "IDA-Modelle nur fuer Admins"}
+        if not ida_configured():
+            return {"ok": False, "error": "not_configured"}
+        m = str(model)
+        if not IDA_MODEL_RE.match(m[len(IDA_PREFIX):]):
+            return {"ok": False, "error": "bad_model"}
+        return await loop.run_in_executor(None, _ida_ask_sync, turns, m, want_json, system)
+    if not API_KEY:
         return {"ok": False, "error": "not_configured"}
     contents = []
     for t in turns[-12:]:
@@ -182,4 +294,4 @@ async def ask(turns: list[dict[str, Any]], model: str | None = None, want_json: 
         contents.append({"role": "model" if t.get("role") == "model" else "user", "parts": parts})
     if not contents:
         return {"ok": False, "error": "empty_prompt"}
-    return await asyncio.get_event_loop().run_in_executor(None, _ask_sync, contents, _valid_model(model), want_json)
+    return await loop.run_in_executor(None, _ask_sync, contents, _valid_model(model), want_json, system)

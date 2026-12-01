@@ -90,7 +90,7 @@ self.addEventListener('push', e => {
   e.waitUntil(self.registration.showNotification(data.title || 'Sofia', {
     body: data.body || '',
     icon: '/static/icons/icon-192.png',
-    badge: '/static/icons/icon-192.png',
+    badge: '/static/icons/badge-96.png',
     vibrate: [100, 50, 100],
     // tag groups related notifications (e.g. several messages from the
     // same chat) so a new one replaces the last instead of piling up in

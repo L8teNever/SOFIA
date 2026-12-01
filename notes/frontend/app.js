@@ -5199,6 +5199,7 @@
     { key: "zoom", label: "Zoom-Fenster", icon: "zoom_in_map", sel: "#btn-zoom-window" },
     { key: "autoadv", label: "Auto-Weiter", icon: "east", sel: "#btn-auto-advance" },
     { key: "calc", label: "Rechner", icon: "calculate", sel: "#btn-calc" },
+    { key: "ai", label: "KI", icon: "auto_awesome", sel: "#btn-ai" },
     { key: "hw", label: "Aufgabe", icon: "assignment", sel: "#btn-hw-panel" },
     { key: "insert", label: "Einfügen", icon: "add_box", sel: ".insert-menu-wrap" },
     { key: "view", label: "Schau-Ansicht", icon: "visibility", sel: "#btn-view-only" },
@@ -5259,7 +5260,7 @@
   window.sofiaApplyTopBar = () => applyTopBarItems();
   // Schau-Ansicht: oben stehen immer Lineal, Rechner und Aufgabe (egal, was sonst unter
   // dem ▾ liegt); alles zum Schreiben ist weg, das ▾ auch
-  const VIEW_TOOLS = ["status", "ruler", "laser", "calc", "hw", "view"];
+  const VIEW_TOOLS = ["status", "ruler", "laser", "calc", "ai", "hw", "view"];
   function applyTopBarItems() {
     topBarHidden = watchPick ? TOPBAR_ITEMS.map((it) => it.key).filter((k) => k !== "modes") : viewOnly ? TOPBAR_ITEMS.map((it) => it.key).filter((k) => !VIEW_TOOLS.includes(k)) : effectiveHidden();
     for (const it of TOPBAR_ITEMS) {
@@ -5420,6 +5421,7 @@
     if (want("zoom")) helpers.push(["zoom_in_map", "Zoom-Fenster", "#btn-zoom-window"]);
     if (want("autoadv")) helpers.push(["east", "Auto-Weiter", "#btn-auto-advance"]);
     if (want("calc")) helpers.push(["calculate", "Rechner", "#btn-calc"]);
+    if (want("ai")) helpers.push(["auto_awesome", "KI", "#btn-ai"]);
     if (want("hw") && hwOk) helpers.push(["assignment", "Aufgabe", "#btn-hw-panel"]);
     if (helpers.length) {
       head("Hilfen");
@@ -21496,12 +21498,172 @@
   function aiOpen() {
     if (!aiPanel) return;
     aiPanel.classList.remove("hidden");
+    document.getElementById("btn-ai")?.classList.add("active");
+    aiPlace();
     aiLoadModels();
-    setTimeout(() => aiInput && aiInput.focus(), 50);
+    // Touch: Tastatur nicht von selbst aufklappen (verdeckt sonst das Blatt)
+    if (!(window.matchMedia && matchMedia("(pointer: coarse)").matches)) setTimeout(() => aiInput && aiInput.focus(), 50);
   }
   function aiClose() {
     if (aiPanel) aiPanel.classList.add("hidden");
+    document.getElementById("btn-ai")?.classList.remove("active");
   }
+  function aiAutoGrow() {
+    if (!aiInput) return;
+    aiInput.style.height = "auto";
+    aiInput.style.height = Math.min(120, aiInput.scrollHeight + 2) + "px";
+  }
+  aiInput?.addEventListener("input", aiAutoGrow);
+  // nichts im KI-Fenster darf aufs Blatt malen
+  aiPanel?.addEventListener("pointerdown", (e) => e.stopPropagation());
+  document.getElementById("btn-ai")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (aiPanel && !aiPanel.classList.contains("hidden")) aiClose();
+    else aiOpen();
+  });
+
+  // KI-Fenster verschieben: am Kopf ziehen (nicht auf Knoepfen/Auswahl), Lage bleibt gespeichert
+  let aiPos = null;
+  try {
+    aiPos = JSON.parse(lsGetRaw("sofianotes-ai-pos") || "null");
+  } catch (err) {}
+  function aiPlace() {
+    if (!aiPanel || aiPanel.classList.contains("hidden")) return;
+    if (!aiPos || !Number.isFinite(aiPos.x) || !Number.isFinite(aiPos.y)) {
+      aiPanel.style.left = aiPanel.style.top = "";
+      aiPanel.style.right = aiPanel.style.bottom = "";
+      return;
+    }
+    const w = aiPanel.offsetWidth || 360;
+    const h = aiPanel.offsetHeight || 300;
+    const x = Math.max(4, Math.min(window.innerWidth - w - 4, aiPos.x));
+    const y = Math.max(4, Math.min(window.innerHeight - Math.min(h, 120) - 4, aiPos.y));
+    aiPanel.style.right = aiPanel.style.bottom = "auto";
+    aiPanel.style.left = x + "px";
+    aiPanel.style.top = y + "px";
+  }
+  window.addEventListener("resize", aiPlace);
+  window.addEventListener("orientationchange", () => setTimeout(aiPlace, 300));
+  (() => {
+    const head = aiPanel && aiPanel.querySelector(".ai-head");
+    if (!head) return;
+    let drag = null;
+    head.addEventListener("pointerdown", (e) => {
+      if (e.target.closest("button, select")) return;
+      e.preventDefault();
+      const r = aiPanel.getBoundingClientRect();
+      drag = { id: e.pointerId, dx: e.clientX - r.left, dy: e.clientY - r.top };
+      aiPanel.classList.add("dragging");
+      try {
+        head.setPointerCapture(e.pointerId);
+      } catch (err) {}
+    });
+    head.addEventListener("pointermove", (e) => {
+      if (!drag || e.pointerId !== drag.id) return;
+      aiPos = { x: e.clientX - drag.dx, y: e.clientY - drag.dy };
+      aiPlace();
+    });
+    const end = (e) => {
+      if (!drag || e.pointerId !== drag.id) return;
+      drag = null;
+      aiPanel.classList.remove("dragging");
+      const r = aiPanel.getBoundingClientRect();
+      aiPos = { x: r.left, y: r.top };
+      try {
+        localStorage.setItem("sofianotes-ai-pos", JSON.stringify(aiPos));
+      } catch (err) {}
+    };
+    head.addEventListener("pointerup", end);
+    head.addEventListener("pointercancel", end);
+    // Doppeltipp auf den Kopf: zurueck in die Ecke
+    head.addEventListener("dblclick", (e) => {
+      if (e.target.closest("button, select")) return;
+      aiPos = null;
+      try {
+        localStorage.removeItem("sofianotes-ai-pos");
+      } catch (err) {}
+      aiPlace();
+    });
+  })();
+
+  // Bereich waehlen: Rechteck aufziehen (auch ueber leerem Papier oder einer PDF-Seite),
+  // der Ausschnitt kommt als Zitat ins KI-Fenster
+  function aiPickArea() {
+    if (!currentBoardId) return showToast("Erst ein Blatt öffnen");
+    const wasOpen = aiPanel && !aiPanel.classList.contains("hidden");
+    if (aiPanel) aiPanel.classList.add("hidden");
+    const ov = document.createElement("div");
+    ov.className = "ai-area-overlay";
+    ov.innerHTML = '<div class="ai-area-hint"><span class="material-symbols-rounded">crop_free</span>Bereich aufziehen<button type="button">Abbrechen</button></div><div class="ai-area-box hidden"></div>';
+    const box = ov.querySelector(".ai-area-box");
+    document.body.appendChild(ov);
+    let st = null;
+    const onKey = (e) => {
+      if (e.key === "Escape") done(null);
+    };
+    document.addEventListener("keydown", onKey);
+    const done = (b) => {
+      document.removeEventListener("keydown", onKey);
+      ov.remove();
+      if (b) {
+        const image = captureWorldRect(b);
+        if (!image) {
+          showToast("Bereich zu klein");
+        } else {
+          aiTurns = [];
+          if (aiLogEl) aiLogEl.innerHTML = "";
+          aiFillDiscard(true);
+          aiSetQuote({ image, text: aiKnownText([], b), world: b });
+        }
+        aiOpen();
+      } else if (wasOpen) aiOpen();
+    };
+    ov.querySelector("button").addEventListener("click", (e) => {
+      e.stopPropagation();
+      done(null);
+    });
+    ov.addEventListener("pointerdown", (e) => {
+      if (e.target.closest(".ai-area-hint")) return;
+      e.preventDefault();
+      e.stopPropagation();
+      st = { id: e.pointerId, x: e.clientX, y: e.clientY };
+      try {
+        ov.setPointerCapture(e.pointerId);
+      } catch (err) {}
+      box.classList.remove("hidden");
+      Object.assign(box.style, { left: e.clientX + "px", top: e.clientY + "px", width: "0px", height: "0px" });
+    });
+    ov.addEventListener("pointermove", (e) => {
+      if (!st || e.pointerId !== st.id) return;
+      Object.assign(box.style, {
+        left: Math.min(st.x, e.clientX) + "px",
+        top: Math.min(st.y, e.clientY) + "px",
+        width: Math.abs(e.clientX - st.x) + "px",
+        height: Math.abs(e.clientY - st.y) + "px",
+      });
+    });
+    const up = (e) => {
+      if (!st || e.pointerId !== st.id) return;
+      const a = screenToWorld(Math.min(st.x, e.clientX), Math.min(st.y, e.clientY));
+      const c = screenToWorld(Math.max(st.x, e.clientX), Math.max(st.y, e.clientY));
+      const small = Math.abs(e.clientX - st.x) < 12 || Math.abs(e.clientY - st.y) < 12;
+      st = null;
+      if (small) {
+        box.classList.add("hidden");
+        return; // nur getippt: weiter warten
+      }
+      done({ minX: a.x, minY: a.y, maxX: c.x, maxY: c.y });
+    };
+    ov.addEventListener("pointerup", up);
+    ov.addEventListener("pointercancel", () => {
+      st = null;
+      box.classList.add("hidden");
+    });
+  }
+  document.getElementById("ai-area")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    aiPickArea();
+  });
   async function aiLoadModels() {
     if (!aiModelSel || aiModelSel.dataset.filled === "1") return;
     aiModelSel.dataset.filled = "1";
@@ -21518,12 +21680,22 @@
         aiModelSel.appendChild(o);
         return;
       }
+      const groups = new Map();
       for (const m of list) {
         const o = document.createElement("option");
         o.value = m.id;
         o.textContent = m.label || m.id;
         if (m.id === want) o.selected = true;
-        aiModelSel.appendChild(o);
+        const g = m.group || "";
+        if (!groups.has(g)) {
+          const og = g ? document.createElement("optgroup") : aiModelSel;
+          if (g) {
+            og.label = g === "IDA" ? "IDA (Claude & Co.)" : g;
+            aiModelSel.appendChild(og);
+          }
+          groups.set(g, og);
+        }
+        groups.get(g).appendChild(o);
       }
       if (!list.some((m) => m.id === want) && want) {
         const o = document.createElement("option");
@@ -21659,18 +21831,27 @@
     showToast("Als Textfeld eingefügt");
   }
 
+  // Chat: jede Nachricht nimmt die sichtbare Seite mit (leere Felder nummeriert). Die KI antwortet
+  // als JSON {antwort, fills} - so kann man einfach "fuell 3 auch aus", "mach weiter" oder
+  // "pruef das" schreiben; Eintraege kommen erst als Vorschau, "Uebernehmen" schreibt sie aufs Blatt.
+  function aiHasSheet() {
+    return !!(currentBoardId && (notebook || boardEditId || boardStrokes.size));
+  }
   async function aiSend(question) {
     const q = String(question == null ? (aiInput ? aiInput.value : "") : question).trim();
     if (!q || aiBusy) return;
     aiBusy = true;
     if (aiSendBtn) aiSendBtn.disabled = true;
     if (aiInput && question == null) aiInput.value = "";
+    aiAutoGrow();
     aiAddMsg("me", q);
     const turn = { role: "user", text: q };
     // Zitat nur beim ersten Mal mitschicken (es bleibt im Verlauf stehen)
-    if (aiQuote && !aiTurns.length) {
+    const quoteTurn = !!(aiQuote && !aiTurns.length);
+    if (quoteTurn) {
       turn.image = aiQuote.image || undefined;
       if (aiQuote.text) turn.text = "Markierte Stelle (erkannter Text):\n" + aiQuote.text + "\n\nFrage: " + q;
+      else turn.text = "Das Bild zeigt die markierte Stelle.\n\nFrage: " + q;
     }
     aiTurns.push(turn);
     const wait = document.createElement("div");
@@ -21681,39 +21862,53 @@
       aiLogEl.scrollTop = aiLogEl.scrollHeight;
     }
     try {
+      // Seite nur fuer diese Anfrage (nicht im Verlauf: spart Daten, die KI sieht immer den neuesten Stand)
+      let pack = null;
+      const send = aiTurns.slice();
+      if (!quoteTurn && aiHasSheet()) {
+        wait.textContent = "schaut aufs Blatt…";
+        pack = await aiPagePack(!(viewOnly || myRole === "view"), false).catch(() => null);
+        if (pack && !pack.error) {
+          const info = pack.fields.length
+            ? "\n\n[Bild: die aktuell sichtbare Seite. Leere Felder pink umrandet und nummeriert, Lage als Anteil (0 bis 1):\n" + pack.list + "]"
+            : "\n\n[Bild: die aktuell sichtbare Seite. Keine leeren Felder erkannt - 'fills' bleibt leer.]";
+          send[send.length - 1] = { role: "user", text: turn.text + info, image: pack.image };
+        } else pack = null;
+        wait.textContent = "denkt nach…";
+      }
       const r = await fetch("/api/ai/ask", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ turns: aiTurns, model: aiModelSel && aiModelSel.value ? aiModelSel.value : aiModel() || undefined }),
+        body: JSON.stringify({ turns: send, mode: "chat", model: aiChosenModel() }),
       });
       const d = await r.json().catch(() => null);
       wait.remove();
       if (!d || !d.ok) {
-        const why =
-          d && d.error === "not_configured"
-            ? "Kein KI-Schlüssel auf dem Server."
-            : d && d.error === "empty"
-              ? "Keine Antwort bekommen (evtl. blockiert)."
-              : d && d.status === 429
-                ? "Zu viele Anfragen gerade – gleich nochmal versuchen."
-                : "Hat nicht geklappt: " + ((d && (d.detail || d.error)) || "unbekannt");
-        aiAddMsg("err", why);
+        aiAddMsg("err", aiErrText(d));
         aiTurns.pop();
         return;
       }
-      aiTurns.push({ role: "model", text: d.text });
-      aiAddMsg("ai", d.text, [
-        { label: "Aufs Blatt", run: () => aiTextToBoard(d.text) },
-        {
+      const got = aiParseJson(d.text);
+      const answer = got && typeof got.antwort === "string" ? got.antwort.trim() : got ? "" : String(d.text || "").trim();
+      const lines = pack && got && Array.isArray(got.fills) && got.fills.length ? aiShowFills(got.fills, pack.fields, pack.area) : null;
+      let shown = answer;
+      if (lines) shown = (answer ? answer + "\n\n" : "") + "Vorschlag für " + aiFill.items.length + (aiFill.items.length === 1 ? " Feld" : " Felder") + " (gestrichelt auf dem Blatt):\n" + lines;
+      if (!shown) shown = String(d.text || "").trim() || "(keine Antwort)";
+      aiTurns.push({ role: "model", text: shown });
+      const acts = lines ? aiFillActs() : [];
+      if (answer) {
+        acts.push({ label: "Aufs Blatt", run: () => aiTextToBoard(answer) });
+        acts.push({
           label: "Kopieren",
           run: () => {
             try {
-              navigator.clipboard.writeText(d.text);
+              navigator.clipboard.writeText(answer);
               showToast("Kopiert");
             } catch (err) {}
           },
-        },
-      ]);
+        });
+      }
+      aiAddMsg("ai", shown, acts);
     } catch (err) {
       wait.remove();
       aiAddMsg("err", "Server nicht erreichbar.");
@@ -21794,6 +21989,104 @@
     return null;
   }
 
+  // Aktuelle Seite als Bild fuer die KI; leere erkannte Felder pink umrandet und nummeriert.
+  // withFields=false oder kein Arbeitsblatt: nur das Bild. {area, fields, image, list} oder {error}
+  async function aiPagePack(withFields, fit = true) {
+    let area = aiFillArea();
+    // ganze Seite auf den Bildschirm, sonst fehlt ein Teil im Bild; im Chat nicht springen,
+    // dann zaehlt nur der sichtbare Teil der Seite
+    if (!fit) {
+      const a = screenToWorld(viewLeft, 0);
+      const b = screenToWorld(window.innerWidth - viewRight, window.innerHeight);
+      area = { pi: area.pi, minX: Math.max(area.minX, a.x), minY: Math.max(area.minY, a.y), maxX: Math.min(area.maxX, b.x), maxY: Math.min(area.maxY, b.y) };
+      if (!(area.maxX > area.minX && area.maxY > area.minY)) return { error: "Keine Seite sichtbar." };
+    } else if (area.pi != null && window.sofiaFitPage) {
+      const a = worldToScreen(area.minX, area.minY);
+      const c = worldToScreen(area.maxX, area.maxY);
+      if (a.x < viewLeft - 2 || a.y < -2 || c.x > window.innerWidth - viewRight + 2 || c.y > window.innerHeight + 2) {
+        window.sofiaFitPage(area.pi);
+        area = aiFillArea();
+      }
+    }
+    const ids = withFields && window.sofiaFieldTargets ? window.sofiaFieldTargets() : [];
+    for (const id of ids) await loadMediaFields(id);
+    formFieldFrame.frame = -1;
+    requestRedraw();
+    await nextFrame();
+    await nextFrame();
+    await new Promise((res) => setTimeout(res, 350)); // PDF-Seite in der neuen Groesse
+    formFieldFrame.frame = -1;
+    const inArea = (f) => {
+      const mx = (f.x0 + f.x1) / 2;
+      const my = (f.y0 + f.y1) / 2;
+      return mx >= area.minX && mx <= area.maxX && my >= area.minY && my <= area.maxY;
+    };
+    const fields = ids.length
+      ? formFieldsAll()
+          .filter((f) => inArea(f) && f.t !== "sign" && !formFieldFilled(f))
+          .slice(0, 80)
+      : [];
+    const w = area.maxX - area.minX || 1;
+    const h = area.maxY - area.minY || 1;
+    const rel = (v, o, sz) => Math.round(((v - o) / sz) * 1000) / 1000;
+    const image = captureWorldRect(area, 1600, (cx, toPx) => {
+      cx.font = "bold 13px sans-serif";
+      cx.textBaseline = "middle";
+      fields.forEach((f, i) => {
+        const a = toPx(f.x0, f.y0);
+        const b = toPx(f.x1, f.y1);
+        cx.strokeStyle = "rgba(220,0,90,0.9)";
+        cx.lineWidth = 1.5;
+        cx.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y);
+        const label = String(i);
+        const tw = cx.measureText(label).width + 6;
+        cx.fillStyle = "rgba(220,0,90,0.95)";
+        cx.fillRect(a.x - tw, a.y, tw, 15);
+        cx.fillStyle = "#fff";
+        cx.fillText(label, a.x - tw + 3, a.y + 8);
+      });
+    });
+    if (!image) return { error: "Konnte die Seite nicht als Bild aufnehmen." };
+    const list = fields
+      .map((f, i) => i + ": " + (f.t === "check" ? "Ankreuzfeld" : "Textfeld") + " x " + rel(f.x0, area.minX, w) + "-" + rel(f.x1, area.minX, w) + ", y " + rel(f.y0, area.minY, h) + "-" + rel(f.y1, area.minY, h))
+      .join("\n");
+    return { area, fields, image, list };
+  }
+
+  // Vorschlaege der KI ({field, text}) als Vorschau auf das Blatt; gibt die Anzahl zurueck
+  function aiShowFills(fills, fields, area) {
+    aiFillDiscard(true);
+    const items = [];
+    const seen = new Set();
+    for (const it of Array.isArray(fills) ? fills : []) {
+      const i = Number(it && it.field);
+      const t = String((it && it.text) || "").trim();
+      if (!Number.isInteger(i) || i < 0 || i >= fields.length || !t || seen.has(i)) continue;
+      seen.add(i);
+      const f = fields[i];
+      if (f.t === "check") {
+        if (/^(x|ja|true|1|✓|✔)$/i.test(t)) items.push({ f, text: "X", check: true });
+      } else items.push({ f, text: t.slice(0, 600) });
+    }
+    if (!items.length) return null;
+    aiFill = { items, area };
+    requestRedraw();
+    return items.map((x) => fields.indexOf(x.f) + ": " + x.text).join("\n");
+  }
+  const aiFillActs = () => [
+    { label: "Übernehmen", run: aiFillApply },
+    { label: "Verwerfen", run: () => aiFillDiscard() },
+  ];
+  const aiErrText = (d) =>
+    d && d.error === "not_configured"
+      ? "Keine KI auf dem Server eingerichtet."
+      : d && d.error === "empty"
+        ? "Keine Antwort bekommen (evtl. blockiert)."
+        : d && d.status === 429
+          ? "Limit erreicht oder zu viele Anfragen – gleich nochmal oder anderes Modell."
+          : "Hat nicht geklappt: " + ((d && (d.detail || d.error)) || "unbekannt");
+  const aiChosenModel = () => (aiModelSel && aiModelSel.value ? aiModelSel.value : aiModel() || undefined);
+
   async function aiFillPage() {
     if (aiBusy) return;
     if (viewOnly || myRole === "view") return showToast("Nur ansehen: hier kann man nichts ändern");
@@ -21809,105 +22102,41 @@
       aiLogEl.scrollTop = aiLogEl.scrollHeight;
     }
     try {
-      let area = aiFillArea();
-      // ganze Seite auf den Bildschirm, sonst fehlt ein Teil im Bild
-      if (area.pi != null && window.sofiaFitPage) {
-        const a = worldToScreen(area.minX, area.minY);
-        const c = worldToScreen(area.maxX, area.maxY);
-        if (a.x < viewLeft - 2 || a.y < -2 || c.x > window.innerWidth - viewRight + 2 || c.y > window.innerHeight + 2) {
-          window.sofiaFitPage(area.pi);
-          area = aiFillArea();
-        }
+      const pack = await aiPagePack(true);
+      if (pack.error) {
+        wait.remove();
+        aiAddMsg("err", pack.error);
+        return;
       }
-      for (const id of ids) await loadMediaFields(id);
-      formFieldFrame.frame = -1;
-      requestRedraw();
-      await nextFrame();
-      await nextFrame();
-      await new Promise((res) => setTimeout(res, 350)); // PDF-Seite in der neuen Groesse
-      formFieldFrame.frame = -1;
-      const inArea = (f) => {
-        const mx = (f.x0 + f.x1) / 2;
-        const my = (f.y0 + f.y1) / 2;
-        return mx >= area.minX && mx <= area.maxX && my >= area.minY && my <= area.maxY;
-      };
-      const fields = formFieldsAll()
-        .filter((f) => inArea(f) && f.t !== "sign" && !formFieldFilled(f))
-        .slice(0, 80);
+      const { area, fields, image, list } = pack;
       if (!fields.length) {
         wait.remove();
         aiAddMsg("err", "Keine leeren Felder gefunden. Tipp im Menü auf „Textfelder erkennen“ und versuch es nochmal.");
         return;
       }
       wait.textContent = "füllt " + fields.length + (fields.length === 1 ? " Feld" : " Felder") + " aus…";
-      const w = area.maxX - area.minX || 1;
-      const h = area.maxY - area.minY || 1;
-      const rel = (v, o, s) => Math.round(((v - o) / s) * 1000) / 1000;
-      const image = captureWorldRect(area, 1600, (cx, toPx) => {
-        cx.font = "bold 13px sans-serif";
-        cx.textBaseline = "middle";
-        fields.forEach((f, i) => {
-          const a = toPx(f.x0, f.y0);
-          const b = toPx(f.x1, f.y1);
-          cx.strokeStyle = "rgba(220,0,90,0.9)";
-          cx.lineWidth = 1.5;
-          cx.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y);
-          const label = String(i);
-          const tw = cx.measureText(label).width + 6;
-          cx.fillStyle = "rgba(220,0,90,0.95)";
-          cx.fillRect(a.x - tw, a.y, tw, 15);
-          cx.fillStyle = "#fff";
-          cx.fillText(label, a.x - tw + 3, a.y + 8);
-        });
-      });
-      if (!image) {
-        wait.remove();
-        aiAddMsg("err", "Konnte die Seite nicht als Bild aufnehmen.");
-        return;
-      }
-      const list = fields
-        .map((f, i) => i + ": " + (f.t === "check" ? "Ankreuzfeld" : "Textfeld") + " x " + rel(f.x0, area.minX, w) + "-" + rel(f.x1, area.minX, w) + ", y " + rel(f.y0, area.minY, h) + "-" + rel(f.y1, area.minY, h))
-        .join("\n");
       const extra = aiInput && aiInput.value.trim() ? "\n\nHinweis vom Schüler: " + aiInput.value.trim() : "";
       const text =
         "Die leeren Felder sind im Bild pink umrandet und links oben nummeriert. Lage als Anteil der Seite (0 bis 1):\n" + list + extra;
       const r = await fetch("/api/ai/ask", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ turns: [{ role: "user", text, image }], json: true, model: aiModelSel && aiModelSel.value ? aiModelSel.value : aiModel() || undefined }),
+        body: JSON.stringify({ turns: [{ role: "user", text, image }], json: true, model: aiChosenModel() }),
       });
       const d = await r.json().catch(() => null);
       wait.remove();
       if (!d || !d.ok) {
-        aiAddMsg("err", d && d.error === "not_configured" ? "Kein KI-Schlüssel auf dem Server." : "Hat nicht geklappt: " + ((d && (d.detail || d.error)) || "unbekannt"));
+        aiAddMsg("err", aiErrText(d));
         return;
       }
       const got = aiParseJson(d.text);
-      const fills = got && Array.isArray(got.fills) ? got.fills : [];
-      const items = [];
-      const seen = new Set();
-      for (const it of fills) {
-        const i = Number(it && it.field);
-        const t = String((it && it.text) || "").trim();
-        if (!Number.isInteger(i) || i < 0 || i >= fields.length || !t || seen.has(i)) continue;
-        seen.add(i);
-        const f = fields[i];
-        if (f.t === "check") {
-          if (/^(x|ja|true|1|✓|✔)$/i.test(t)) items.push({ f, text: "X", check: true });
-        } else items.push({ f, text: t.slice(0, 600) });
-      }
       const note = got && typeof got.note === "string" ? got.note.trim() : "";
-      if (!items.length) {
+      const lines = aiShowFills(got && got.fills, fields, area);
+      if (!lines) {
         aiAddMsg("ai", note || "Die KI wusste zu keinem Feld eine sichere Antwort.");
         return;
       }
-      aiFill = { items, area };
-      requestRedraw();
-      const lines = items.map((x) => fields.indexOf(x.f) + ": " + x.text).join("\n");
-      aiAddMsg("ai", "Vorschlag für " + items.length + (items.length === 1 ? " Feld" : " Felder") + " (gestrichelt auf dem Blatt):\n" + lines + (note ? "\n\n" + note : ""), [
-        { label: "Übernehmen", run: aiFillApply },
-        { label: "Verwerfen", run: () => aiFillDiscard() },
-      ]);
+      aiAddMsg("ai", "Vorschlag für " + aiFill.items.length + (aiFill.items.length === 1 ? " Feld" : " Felder") + " (gestrichelt auf dem Blatt):\n" + lines + (note ? "\n\n" + note : ""), aiFillActs());
     } catch (err) {
       wait.remove();
       aiAddMsg("err", "Server nicht erreichbar.");

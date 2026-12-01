@@ -107,6 +107,16 @@ PDF — das native GoodNotes-Dateiformat ist geschlossen, daher kein direkter
 `.goodnotes`-Import). Download in der Leiste ist die PDF (`/api/export.pdf`);
 das Archiv bleibt unter `/api/export.goodnotes`.
 
+## KI im Heft
+
+- `GEMINI_API_KEY` (+ optional `GEMINI_MODEL`, `GEMINI_FALLBACK_MODEL`): Gemini fuer alle.
+- `IDA_URL` (z. B. `http://10.7.0.1:8440`) und `NOTES_IDA_TOKEN`: zusaetzlich die Modelle der IDA-Accounts
+  (Claude, Antigravity) - nur fuer Admins, da sie ueber Simons Abo laufen. Gegenstueck in IDA-PA:
+  `/api/v1/ext/notes` mit demselben Token. Ohne die beiden Werte gibt es nur Gemini.
+- KI-Fenster: Knopf ✨ oben, frei verschiebbar (Kopf ziehen, Doppeltipp = zurueck in die Ecke), Bereich waehlen
+  (Rechteck aufziehen), Chat sieht die sichtbare Seite mit nummerierten leeren Feldern und kann sie als
+  Vorschau ausfuellen ("fuell 3 auch aus", "mach weiter", "pruef das").
+
 ## Version
 
 Die angezeigte App-Version steht in `backend/version.json` (semver). Bei **jedem
