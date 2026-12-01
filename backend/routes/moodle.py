@@ -15,6 +15,7 @@ from backend.database import get_db
 from backend.models.class_group import ClassGroup
 from backend.models.user import User
 from backend.services import moodle_service as ms
+from backend.services import mealplan_moodle as mpm
 from backend.services.crypto import encrypt_value
 
 router = APIRouter(prefix="/api/v1", tags=["moodle"])
@@ -115,6 +116,8 @@ async def get_moodle_settings(class_id: int, db: AsyncSession = Depends(get_db),
         "updated_at": data.get("updated_at"),
         "courses": len(data.get("courses") or []),
         "error": data.get("error"),
+        "mealplan": bool(cls.moodle_mealplan),
+        "mealplan_url": cls.moodle_mealplan_url or "",
     }
 
 
@@ -161,3 +164,34 @@ async def sync_moodle_now(class_id: int, db: AsyncSession = Depends(get_db), use
     except ms.MoodleError as exc:
         return {"ok": False, "message": str(exc)}
     return {"ok": True, "message": f"{len(data.get('courses') or [])} Kurse geladen"}
+
+
+# ---- Speiseplan automatisch aus Moodle ----
+class MoodleMealplanSettings(BaseModel):
+    enabled: bool
+    url: Optional[str] = ""
+
+
+@router.post("/classes/{class_id}/moodle/mealplan")
+async def save_moodle_mealplan(class_id: int, body: MoodleMealplanSettings, db: AsyncSession = Depends(get_db), user: User = Depends(require_admin)):
+    cls = await _class_for_admin(class_id, db, user)
+    url = (body.url or "").strip()
+    if url and not mpm.cmid_from_url(url):
+        raise HTTPException(400, "Link zum Speiseplan-Eintrag (…/mod/resource/view.php?id=…) angeben")
+    cls.moodle_mealplan = bool(body.enabled)
+    cls.moodle_mealplan_url = url or None
+    await db.commit()
+    return {"ok": True}
+
+
+@router.get("/classes/{class_id}/moodle/mealplan/status")
+async def moodle_mealplan_status(class_id: int, db: AsyncSession = Depends(get_db), user: User = Depends(require_admin)):
+    await _class_for_admin(class_id, db, user)
+    return {"last": mpm.load_state().get("last")}
+
+
+@router.post("/classes/{class_id}/moodle/mealplan/run")
+async def run_moodle_mealplan(class_id: int, force: bool = False, db: AsyncSession = Depends(get_db), user: User = Depends(require_admin)):
+    """Jetzt pruefen/holen (wartet auf die KI, dauert also etwas). force=true: vorhandenen Plan der Woche ersetzen."""
+    await _class_for_admin(class_id, db, user)
+    return await mpm.check_class(class_id, force=force)

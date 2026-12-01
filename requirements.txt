@@ -13,3 +13,4 @@ python-dotenv==1.0.1
 websockets==12.0
 Pillow==10.3.0
 webuntis
+pypdfium2==4.30.0

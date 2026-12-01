@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, String, Table, ForeignKey
+from sqlalchemy import Column, Integer, String, Table, ForeignKey, Boolean
 from sqlalchemy.orm import relationship
 from backend.database import Base
 
@@ -28,6 +28,10 @@ class ClassGroup(Base):
     moodle_url = Column(String, nullable=True)
     moodle_user = Column(String, nullable=True)
     moodle_password_enc = Column(String, nullable=True)
+    # Speiseplan automatisch aus Moodle holen (PDF der aktuellen Woche -> KI-Erkennung).
+    # Der Link zeigt auf den Speiseplan-Eintrag; leer = im allgemeinen Moodle-Bereich suchen.
+    moodle_mealplan = Column(Boolean, nullable=False, default=False)
+    moodle_mealplan_url = Column(String, nullable=True)
 
     members = relationship("User", back_populates="class_group")
     subjects = relationship("Subject", back_populates="class_group", cascade="all, delete-orphan")

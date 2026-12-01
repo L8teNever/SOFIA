@@ -335,13 +335,18 @@ async def moodle_poll_loop() -> None:
         try:
             async with AsyncSessionLocal() as db:
                 ids = [c.id for c in (await db.execute(select(ClassGroup))).scalars().all() if c.moodle_url and c.moodle_user and c.moodle_password_enc]
+            ok_ids = []
             for cid in ids:
                 try:
                     await refresh_class(cid)
+                    ok_ids.append(cid)
                 except MoodleError as exc:
                     logger.info("Moodle Klasse %s: %s", cid, exc)
                 except Exception:  # noqa: BLE001
                     logger.warning("Moodle Klasse %s: unerwarteter Fehler", cid, exc_info=True)
+            # Speiseplan-PDF der Woche holen (nur wenn eingeschaltet; Token ist gerade frisch)
+            from backend.services.mealplan_moodle import run_enabled
+            await run_enabled(ok_ids)
         except Exception:  # noqa: BLE001
             logger.warning("Moodle-Lauf fehlgeschlagen", exc_info=True)
         await asyncio.sleep(REFRESH_SECONDS)

@@ -90,6 +90,10 @@ async def _migrate_columns(conn):
     for col in ("moodle_url", "moodle_user", "moodle_password_enc"):
         if col not in existing_cls:
             await conn.execute(text(f"ALTER TABLE class_groups ADD COLUMN {col} TEXT"))
+    if "moodle_mealplan" not in existing_cls:
+        await conn.execute(text("ALTER TABLE class_groups ADD COLUMN moodle_mealplan BOOLEAN DEFAULT 0"))
+    if "moodle_mealplan_url" not in existing_cls:
+        await conn.execute(text("ALTER TABLE class_groups ADD COLUMN moodle_mealplan_url TEXT"))
 
 
     result_cp = await conn.execute(text("PRAGMA table_info(chat_participants)"))

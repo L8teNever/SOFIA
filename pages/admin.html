@@ -908,6 +908,26 @@ async function renderMoodleTab() {
           <i data-lucide="refresh-cw" style="width:14px;height:14px;vertical-align:-2px;margin-right:5px;"></i>Jetzt laden
         </button>
         <div id="moodle-sync-result-${c.id}" style="font-size:0.78rem;padding:6px 4px 0;min-height:16px;"></div>
+        <div style="margin-top:6px;padding-top:10px;border-top:1px solid rgba(0,0,0,0.06);">
+          <div style="display:flex;align-items:center;gap:12px;">
+            <i data-lucide="utensils" style="width:18px;height:18px;flex-shrink:0;opacity:0.7;"></i>
+            <div style="flex:1;min-width:0;">
+              <div style="font-weight:600;font-size:0.88rem;">Speiseplan automatisch aus Moodle</div>
+              <div style="font-size:0.74rem;opacity:0.6;line-height:1.4;">Holt die PDF der Woche und liest sie mit der KI aus – kein Foto mehr nötig.</div>
+            </div>
+            <div class="m3-switch" id="moodle-meal-switch-${c.id}" onclick="toggleMoodleMealplan(${c.id})" role="switch"></div>
+          </div>
+          <div id="moodle-meal-opts-${c.id}" style="display:none;margin-top:10px;">
+            <input class="m3-input" id="moodle-meal-url-${c.id}" placeholder="Link zum Speiseplan in Moodle (optional)" autocomplete="off" onchange="saveMoodleMealplan(${c.id})" style="margin-bottom:8px;">
+            <button onclick="runMoodleMealplan(${c.id})" id="moodle-meal-btn-${c.id}" style="background:#d3e3fd;color:#041e49;border:none;border-radius:12px;padding:9px 14px;font-size:0.82rem;font-weight:700;cursor:pointer;font-family:inherit;width:100%;">
+              <i data-lucide="download" style="width:14px;height:14px;vertical-align:-2px;margin-right:5px;"></i>Speiseplan jetzt holen
+            </button>
+            <button onclick="overwriteMoodleMealplan(${c.id})" id="moodle-meal-force-${c.id}" style="background:#ffdad6;color:#410002;border:none;border-radius:12px;padding:9px 14px;font-size:0.82rem;font-weight:700;cursor:pointer;font-family:inherit;width:100%;margin-top:8px;">
+              <i data-lucide="replace" style="width:14px;height:14px;vertical-align:-2px;margin-right:5px;"></i>Plan der Woche mit Moodle überschreiben
+            </button>
+            <div id="moodle-meal-result-${c.id}" style="font-size:0.78rem;padding:6px 4px 0;min-height:16px;"></div>
+          </div>
+        </div>
       </div>
     </div>`).join('');
   lucide.createIcons();
@@ -924,12 +944,79 @@ async function loadMoodleStatus(classId) {
       el.innerHTML = '<span style="color:#146c2e;font-weight:600;">✓ ' + escapeHtml(d.username) + '</span> · ' + d.courses + ' Kurse' + when + (d.error ? ' · <span style="color:#b3261e;">' + escapeHtml(d.error) + '</span>' : '');
       const row = document.getElementById('moodle-sync-row-' + classId);
       if (row) row.style.display = 'block';
+      moodleMealRender(classId, !!d.mealplan, d.mealplan_url || '');
     } else {
       el.innerHTML = '<span style="color:#b3261e;">Nicht eingerichtet</span>';
     }
   } catch {
     if (el) el.innerHTML = '<span style="color:#b3261e;">Nicht eingerichtet</span>';
   }
+}
+
+// Speiseplan automatisch aus Moodle (pro Klasse einschaltbar; der Plan gilt fuer alle)
+function moodleMealRender(classId, on, url) {
+  const sw = document.getElementById('moodle-meal-switch-' + classId);
+  const opts = document.getElementById('moodle-meal-opts-' + classId);
+  const inp = document.getElementById('moodle-meal-url-' + classId);
+  if (sw) { sw.classList.toggle('on', on); sw.setAttribute('aria-checked', on ? 'true' : 'false'); }
+  if (opts) opts.style.display = on ? 'block' : 'none';
+  if (inp && url !== undefined && document.activeElement !== inp) inp.value = url;
+  if (on) loadMoodleMealStatus(classId);
+}
+
+async function loadMoodleMealStatus(classId) {
+  const el = document.getElementById('moodle-meal-result-' + classId);
+  if (!el) return;
+  try {
+    const d = await API.moodleMealplanStatus(classId);
+    const l = d && d.last;
+    if (!l) { el.innerHTML = '<span style="opacity:0.6;">Wird beim nächsten Moodle-Abruf geprüft</span>'; return; }
+    const when = new Date(l.time * 1000).toLocaleString('de-DE', { day:'numeric', month:'short', hour:'2-digit', minute:'2-digit' });
+    el.innerHTML = '<span style="color:' + (l.ok ? '#146c2e' : '#b3261e') + ';font-weight:600;">' + (l.ok ? '✓ ' : '✗ ') + escapeHtml(l.message) + '</span> <span style="opacity:0.6;">· ' + when + '</span>';
+  } catch {}
+}
+
+async function saveMoodleMealplan(classId, enabled) {
+  const sw = document.getElementById('moodle-meal-switch-' + classId);
+  const on = enabled === undefined ? !!(sw && sw.classList.contains('on')) : enabled;
+  const url = (document.getElementById('moodle-meal-url-' + classId) || {}).value || '';
+  try {
+    await API.saveMoodleMealplan(classId, { enabled: on, url: url.trim() });
+    moodleMealRender(classId, on);
+    return true;
+  } catch (e) {
+    showToast(e.message || 'Speichern fehlgeschlagen');
+    return false;
+  }
+}
+
+async function toggleMoodleMealplan(classId) {
+  const sw = document.getElementById('moodle-meal-switch-' + classId);
+  const on = !(sw && sw.classList.contains('on'));
+  if (await saveMoodleMealplan(classId, on)) showToast(on ? 'Speiseplan wird automatisch geholt' : 'Automatischer Speiseplan aus');
+}
+
+function overwriteMoodleMealplan(classId) {
+  openModal(confirmDelete({
+    title: 'Speiseplan überschreiben?',
+    message: 'Sofia holt den Plan dieser Woche neu aus Moodle und ersetzt den vorhandenen – auch einen hochgeladenen oder von Hand korrigierten. Der alte wird erst gelöscht, wenn die KI den neuen erkannt hat.',
+    confirmLabel: 'Überschreiben',
+    onConfirm: `closeModal(); runMoodleMealplan(${classId}, true)`,
+  }));
+}
+
+async function runMoodleMealplan(classId, force) {
+  const btn = document.getElementById((force ? 'moodle-meal-force-' : 'moodle-meal-btn-') + classId);
+  const el = document.getElementById('moodle-meal-result-' + classId);
+  if (btn) { btn.disabled = true; btn.style.opacity = '0.6'; }
+  if (el) el.innerHTML = '<span style="opacity:0.7;">Hole PDF und lasse die KI lesen… (kann bis zu einer Minute dauern)</span>';
+  try {
+    const r = await API.runMoodleMealplan(classId, !!force);
+    if (el) el.innerHTML = '<span style="color:' + (r.ok ? '#146c2e' : '#b3261e') + ';font-weight:600;">' + (r.ok ? '✓ ' : '✗ ') + escapeHtml(r.message) + '</span>';
+  } catch (e) {
+    if (el) el.innerHTML = '<span style="color:#b3261e;">Fehler: ' + escapeHtml(e.message || 'Unbekannt') + '</span>';
+  }
+  if (btn) { btn.disabled = false; btn.style.opacity = ''; }
 }
 
 async function openMoodleSheet(classId) {
@@ -1528,6 +1615,6 @@ function openAuditDetail(idx) {
 }
 
 // Doppelklick-Schutz (siehe sofiaOnce in app.js)
-saveManualEntry = sofiaOnce(saveManualEntry); submitNewUser = sofiaOnce(submitNewUser); saveUser = sofiaOnce(saveUser); createClass = sofiaOnce(createClass); saveMoodle = sofiaOnce(saveMoodle); saveUntis = sofiaOnce(saveUntis); createSubject = sofiaOnce(createSubject); submitEditSubject = sofiaOnce(submitEditSubject);
+saveManualEntry = sofiaOnce(saveManualEntry); submitNewUser = sofiaOnce(submitNewUser); saveUser = sofiaOnce(saveUser); createClass = sofiaOnce(createClass); saveMoodle = sofiaOnce(saveMoodle); runMoodleMealplan = sofiaOnce(runMoodleMealplan); saveUntis = sofiaOnce(saveUntis); createSubject = sofiaOnce(createSubject); submitEditSubject = sofiaOnce(submitEditSubject);
 </script>
 
