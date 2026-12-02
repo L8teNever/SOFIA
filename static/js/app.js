@@ -1521,8 +1521,12 @@ async function loadDashboard() {
       API.weightings().catch(() => []),
     ]);
     const today = localDateStr();
-    const openHw = hw.filter(h => h.due_date >= today && !(h.checked_by || []).includes(currentUser && currentUser.id));
+    // gleiche Zaehlung wie der Knopf "Offen" auf der Aufgabenseite: alles nicht Abgehakte, auch Ueberfaelliges
+    const openHw = hw.filter(h => !(h.checked_by || []).includes(currentUser && currentUser.id));
     document.getElementById('w-hw-count').textContent = openHw.length;
+    const overdueHw = openHw.filter(h => h.due_date < today).length;
+    const overdueEl = document.getElementById('w-hw-overdue');
+    if (overdueEl) { overdueEl.textContent = overdueHw + ' überfällig'; overdueEl.hidden = !overdueHw; }
     const upcoming = events.filter(e => e.date >= today).sort((a, b) => a.date.localeCompare(b.date));
     if (upcoming.length) {
       const ev = upcoming[0];
