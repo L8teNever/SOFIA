@@ -25274,9 +25274,23 @@
         scale: r0.width / r1.width + " " + r0.height / r1.height,
       };
     },
+    // done kommt garantiert genau einmal - auch wenn die Animation abgebrochen wird oder der
+    // Browser onfinish verschluckt (sonst bleiben Menue-Kopien stehen oder Felder gehen nie zu)
+    once(done, ms) {
+      let fired = false;
+      const run = () => {
+        if (fired) return;
+        fired = true;
+        clearTimeout(t);
+        if (done) done();
+      };
+      const t = setTimeout(run, ms + 150);
+      return run;
+    },
     from(el, r0, done) {
       const f = this.frames(el, r0);
       if (!f) return done && done();
+      done = this.once(done, 180);
       const a = el.animate(
         [
           { transformOrigin: "0 0", translate: f.translate, scale: f.scale, opacity: 0.4 },
@@ -25285,11 +25299,13 @@
         { duration: 180, easing: "cubic-bezier(0.2, 0, 0, 1)" }
       );
       for (const c of el.children) c.animate && c.animate([{ opacity: 0 }, { opacity: 0, offset: 0.3 }, { opacity: 1 }], { duration: 180 });
-      a.onfinish = () => done && done();
+      a.onfinish = done;
+      a.oncancel = done;
     },
     to(el, r0, done) {
       const f = this.frames(el, r0);
       if (!f) return done && done();
+      done = this.once(done, 140);
       for (const c of el.children) c.animate && c.animate([{ opacity: 1 }, { opacity: 0, offset: 0.5 }, { opacity: 0 }], { duration: 140, fill: "forwards" });
       const a = el.animate(
         [
@@ -25298,10 +25314,18 @@
         ],
         { duration: 140, easing: "cubic-bezier(0.3, 0, 0.8, 0.15)", fill: "forwards" }
       );
-      a.onfinish = () => {
-        done && done();
-        el.getAnimations({ subtree: true }).forEach((x) => x.cancel());
+      const end = () => {
+        done();
+        try {
+          el.getAnimations({ subtree: true }).forEach((x) => x.cancel());
+        } catch (err) {}
       };
+      a.onfinish = end;
+      a.oncancel = end;
+      // falls onfinish nie kommt: spaetestens nach der Dauer aufraeumen
+      setTimeout(() => {
+        if (el.isConnected && a.playState !== "finished") end();
+      }, 140 + 160);
     },
   };
   // Countdown-Knopf voruebergehend weg (Feld oder Tagesplan ist aus ihm "herausgewachsen")
@@ -25346,8 +25370,37 @@
       "canvas-share-submenu": null,
       "page-add-pop": null,
       "erase-all-menu": null,
+      "paste-menu": null,
+      "layer-menu": null,
+      "heading-level-menu": null,
     };
     let lastAnchor = null;
+    // Immer nur ein Menue offen: geht eines auf, schliessen die anderen. Ausnahme: das Menue,
+    // aus dem heraus es geoeffnet wurde (Untermenue, z. B. Teilen im Blatt-Menue, Farbwahl).
+    const extraClosers = {}; // id -> Funktion (Felder mit eigener Animation, z. B. Stunden-Feld)
+    window.sofiaRegisterMenu = (id, isOpen, close) => (extraClosers[id] = { isOpen, close });
+    window.sofiaCloseMenus = (exceptId, anchor) => {
+      const a = anchor === undefined ? lastAnchor : anchor;
+      for (const id of Object.keys(MENUS)) {
+        if (id === exceptId) continue;
+        const el = document.getElementById(id);
+        if (!el || el.classList.contains("hidden")) continue;
+        if (a && el.contains(a)) continue; // Eltern-Menue bleibt
+        el.classList.add("hidden");
+      }
+      for (const [id, x] of Object.entries(extraClosers)) {
+        if (id === exceptId) continue;
+        try {
+          if (x.isOpen()) x.close();
+        } catch (err) {}
+      }
+      if (exceptId) {
+        // Kopien von zugehenden Menues nicht stehen lassen
+        document.querySelectorAll(".menu-ghost").forEach((g) => {
+          if (!g.__born || performance.now() - g.__born > 600) g.remove();
+        });
+      }
+    };
     document.addEventListener(
       "pointerdown",
       (e) => {
@@ -25418,6 +25471,7 @@
         if (hidden === wasHidden) return;
         wasHidden = hidden;
         if (!hidden) {
+          window.sofiaCloseMenus(id);
           const fixed = btnId && document.getElementById(btnId);
           anchor = fixed || (lastAnchor && !el.contains(lastAnchor) ? lastAnchor : null);
           // Position setzt der Menue-Code direkt nach dem Einblenden - erst danach messen
@@ -25440,7 +25494,11 @@
         if (!r0 || !window.sofiaMorph || !el.parentNode) return restore();
         // gleiche IDs behalten (Aussehen haengt daran); die Kopie steht hinter dem Original im
         // DOM, getElementById findet weiter das Original - und sie lebt nur ~0,25 s
+        // eine noch laufende Kopie desselben Menues weg, sonst liegen zwei uebereinander
+        if (el.__ghost && el.__ghost.isConnected) el.__ghost.remove();
         const ghost = el.cloneNode(true);
+        el.__ghost = ghost;
+        ghost.__born = performance.now();
         ghost.classList.remove("hidden");
         ghost.classList.add("menu-ghost");
         ghost.style.cssText = el.style.cssText;
@@ -25482,7 +25540,11 @@
         }
         if (!el.parentNode) return;
         // Kopie an derselben Stelle gleitet hinaus (Zeichenflaechen mit Inhalt uebernehmen)
+        // eine noch laufende Kopie desselben Menues weg, sonst liegen zwei uebereinander
+        if (el.__ghost && el.__ghost.isConnected) el.__ghost.remove();
         const ghost = el.cloneNode(true);
+        el.__ghost = ghost;
+        ghost.__born = performance.now();
         ghost.classList.remove("hidden");
         ghost.classList.add("menu-ghost");
         ghost.style.cssText = el.style.cssText;
@@ -29809,6 +29871,7 @@
     }
     function openPop() {
       const r0 = btn.getBoundingClientRect();
+      if (window.sofiaCloseMenus) window.sofiaCloseMenus("school-pop");
       pop.classList.remove("hidden");
       btn.classList.add("active");
       btn.setAttribute("aria-expanded", "true");
@@ -29838,6 +29901,8 @@
       // zurueck in den Knopf: Knopf unsichtbar an seinen Platz, dorthin schrumpfen
       window.sofiaMorph.to(pop, window.sofiaSchoolBtnTarget(), finish);
     }
+    if (window.sofiaRegisterMenu)
+      window.sofiaRegisterMenu("school-pop", () => !pop.classList.contains("hidden") && !popClosing, () => closePop(true));
     btn.addEventListener("click", (e) => {
       e.stopPropagation();
       if (pop.classList.contains("hidden")) openPop();
