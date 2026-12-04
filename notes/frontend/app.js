@@ -14309,9 +14309,13 @@
     const boxes = strokeClipboard.map((s) => makeBBox(s.points));
     const union = unionBBox(boxes);
     if (!union) return false;
-    const target =
-      pasteAnchorWorld || lastPointerWorld || screenToWorld(window.innerWidth / 2, window.innerHeight / 2);
+    // Mitte des sichtbaren Bereichs (bei geteilter Ansicht: der aktiven Haelfte)
+    const mid = () => screenToWorld(viewLeft + (window.innerWidth - viewLeft - viewRight) / 2, window.innerHeight / 2);
+    let target = pasteAnchorWorld || lastPointerWorld || mid();
     pasteAnchorWorld = null;
+    // letzte Fingerposition stammt evtl. aus der anderen Haelfte oder liegt ausserhalb: dann in die Mitte
+    const ts = worldToScreen(target.x, target.y);
+    if (ts.x < viewLeft || ts.x > window.innerWidth - viewRight || ts.y < 0 || ts.y > window.innerHeight) target = mid();
     const dx = target.x - (union.minX + union.maxX) / 2;
     const dy = target.y - (union.minY + union.maxY) / 2;
     const pasted = [];
@@ -14319,6 +14323,13 @@
       const n = cloneStroke(src);
       n.id = uuid();
       n.points = n.points.map((p) => ({ ...p, x: p.x + dx, y: p.y + dy }));
+      // Zuordnung zur Board-Seite der Quelle loesen: sonst ist das Eingefuegte im Heft, auf einer
+      // anderen Board-Seite oder in der anderen Haelfte der geteilten Ansicht unsichtbar.
+      // putStroke ordnet es dann der Stelle zu, an der eingefuegt wird.
+      if (n.extra && n.extra.boardPage) {
+        delete n.extra.boardPage;
+        if (!Object.keys(n.extra).length) delete n.extra;
+      }
       n.bbox = makeBBox(n.points);
       putStroke(n);
       pasted.push(cloneStroke(n));
