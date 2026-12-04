@@ -6753,3 +6753,87 @@ html[data-theme="dark"] .ai-msg-acts button { background: rgba(255, 255, 255, 0.
 .ai-send { width: 44px; height: 44px; flex-shrink: 0; border-radius: 50%; border: none; background: #6750a4; color: #fff; display: flex; align-items: center; justify-content: center; cursor: pointer; }
 .ai-send:disabled { opacity: 0.5; }
 html[data-theme="dark"] .ai-send { background: #d0bcff; color: #241b33; }
+
+/* ---- KI als Seitenleiste: gleiche Karte wie die Aufgaben-/Material-Leiste ---- */
+.ai-dock-edge { display: none; }
+.ai-panel.docked {
+  top: 12px;
+  bottom: 12px;
+  max-height: none;
+  z-index: 80;
+  background: #f7f2fa;
+  border: none;
+  box-shadow: -4px 0 28px rgba(0, 0, 0, 0.12);
+  transition: left 0.32s cubic-bezier(0.2, 0, 0, 1), right 0.32s cubic-bezier(0.2, 0, 0, 1);
+}
+.ai-panel.docked.dock-right {
+  border-radius: 28px 0 0 28px;
+  border-left: 1px solid rgba(0, 0, 0, 0.06);
+  animation: sheet-in-right 0.28s cubic-bezier(0.2, 0, 0, 1);
+}
+.ai-panel.docked.dock-left {
+  border-radius: 0 28px 28px 0;
+  border-right: 1px solid rgba(0, 0, 0, 0.06);
+  box-shadow: 4px 0 28px rgba(0, 0, 0, 0.12);
+  animation: sheet-in-left 0.28s cubic-bezier(0.2, 0, 0, 1);
+}
+.ai-panel.docked.resizing { transition: none; user-select: none; -webkit-user-select: none; }
+.ai-panel:not(.docked) { border-radius: 28px; background: #f7f2fa; box-shadow: var(--sheet-shadow, 0 12px 40px rgba(0, 0, 0, 0.18)); }
+/* Kopf wie bei der Aufgaben-Leiste: gleiche Hoehe, Knoepfe, Abstand zur Statusleiste */
+.ai-panel .ai-head {
+  padding: 10px 10px 10px 14px;
+  min-height: calc(var(--bar-h, 44px) + 12px);
+  box-sizing: border-box;
+  gap: 6px;
+}
+.ai-panel.docked .ai-head { padding-top: calc(var(--safe-top, 0px) + 6px); }
+.ai-panel .ai-head strong { font: 600 18px/1 'Google Sans', 'Inter', sans-serif; margin-right: 2px; }
+.ai-panel .ai-head .ai-model { background: #fff; border-color: rgba(0, 0, 0, 0.08); }
+.ai-panel .ai-log { padding: 6px 14px; }
+.ai-panel .ai-quick { padding: 8px 14px 0; }
+.ai-panel .ai-quick button { background: #fff; border-color: rgba(0, 0, 0, 0.08); }
+.ai-panel .ai-input-row { padding: 10px 14px 14px; }
+.ai-panel.docked .ai-input-row { padding-bottom: max(14px, env(safe-area-inset-bottom)); }
+.ai-panel .ai-input-row textarea { background: #fff; border-color: rgba(0, 0, 0, 0.08); }
+.ai-panel .ai-msg.ai { background: #fff; border-color: rgba(0, 0, 0, 0.06); }
+.ai-panel.dock-hint-left { box-shadow: -10px 0 0 0 rgba(103, 80, 164, 0.35), 0 20px 52px rgba(30, 20, 60, 0.3); }
+.ai-panel.dock-hint-right { box-shadow: 10px 0 0 0 rgba(103, 80, 164, 0.35), 0 20px 52px rgba(30, 20, 60, 0.3); }
+.ai-panel.docked .ai-dock-edge {
+  display: block;
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 18px;
+  cursor: ew-resize;
+  touch-action: none;
+  z-index: 2;
+}
+.ai-panel.docked.dock-right .ai-dock-edge { left: -9px; }
+.ai-panel.docked.dock-left .ai-dock-edge { right: -9px; }
+.ai-panel.docked .ai-dock-edge::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 6px;
+  width: 6px;
+  height: 52px;
+  margin-top: -26px;
+  border-radius: 3px;
+  background: rgba(103, 80, 164, 0.45);
+}
+/* Rand liegt halb ausserhalb: Karte darf ihn nicht abschneiden */
+.ai-panel.docked { overflow: visible; }
+.ai-panel.docked > :not(.ai-dock-edge) { min-width: 0; }
+.ai-panel.docked .ai-log { overflow-y: auto; }
+html[data-theme="dark"] .ai-panel.docked,
+html[data-theme="dark"] .ai-panel:not(.docked) { background: #1c1b22; color: #f4f1f8; }
+html[data-theme="dark"] .ai-panel.docked.dock-right { border-left-color: rgba(255, 255, 255, 0.1); box-shadow: -4px 0 28px rgba(0, 0, 0, 0.5); }
+html[data-theme="dark"] .ai-panel.docked.dock-left { border-right-color: rgba(255, 255, 255, 0.1); box-shadow: 4px 0 28px rgba(0, 0, 0, 0.5); }
+html[data-theme="dark"] .ai-panel:not(.docked) { box-shadow: 0 8px 32px rgba(0, 0, 0, 0.55); }
+html[data-theme="dark"] .ai-panel .hw-panel-btn { color: #e6e0e9; }
+html[data-theme="dark"] .ai-panel .ai-head .ai-model,
+html[data-theme="dark"] .ai-panel .ai-quick button,
+html[data-theme="dark"] .ai-panel .ai-input-row textarea,
+html[data-theme="dark"] .ai-panel .ai-msg.ai { background: #2b2930; border-color: rgba(255, 255, 255, 0.08); }
+html[data-theme="dark"] .ai-panel.docked .ai-dock-edge::after { background: rgba(208, 188, 255, 0.55); }
+.ai-panel .ai-log { min-height: 0; }

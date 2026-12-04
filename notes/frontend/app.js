@@ -1037,6 +1037,7 @@
     setViewInsets(requestedInsets[0], requestedInsets[1]);
   };
   window.sofiaSetChatInsets = (l, r) => window.sofiaSetPanelInsets("chat", l, r);
+  window.sofiaPanelInset = (key) => panelInsets[key] || [0, 0];
   function setViewInsets(left, right) {
     requestedInsets = [left || 0, right || 0];
     if (splitOn() && window.sofiaSplitLayout) {
@@ -21495,11 +21496,70 @@
 
   const aiModel = () => lsGetRaw("sofianotes-ai-model") || "";
 
+  // Seitenleiste (Standard) wie die Aufgaben-Leiste: rechts oder links angedockt, das Blatt rueckt
+  // zur Seite. Per Knopf oder Herausziehen am Kopf wird es ein schwebendes Fenster; an den Rand
+  // gezogen dockt es wieder an.
+  let aiLayout = { docked: true, side: "right", width: 380 };
+  try {
+    aiLayout = Object.assign(aiLayout, JSON.parse(lsGetRaw("sofianotes-ai-layout") || "null") || {});
+  } catch (err) {}
+  function aiSaveLayout() {
+    try {
+      localStorage.setItem("sofianotes-ai-layout", JSON.stringify(aiLayout));
+    } catch (err) {}
+  }
+  const aiIsOpen = () => !!aiPanel && !aiPanel.classList.contains("hidden");
+  // schmale Handys: Leiste liegt ueber dem Blatt statt es zusammenzuschieben
+  const aiNarrow = () => window.innerWidth < 700;
+  function aiDockWidth() {
+    const max = aiNarrow() ? window.innerWidth - 24 : window.innerWidth * 0.6;
+    return Math.round(Math.max(300, Math.min(max, aiLayout.width || 380)));
+  }
+  // rechts neben anderen angedockten Leisten (Chat, Tagesplan) bleiben
+  function aiDockOffset() {
+    if (!window.sofiaPanelInset) return 0;
+    const i = aiLayout.side === "left" ? 0 : 1;
+    return window.sofiaPanelInset("chat")[i] + window.sofiaPanelInset("tt")[i];
+  }
+  let aiLastOffset = -1;
+  function aiApplyLayout() {
+    if (!aiPanel) return;
+    const open = aiIsOpen();
+    const docked = !!aiLayout.docked;
+    const left = aiLayout.side === "left";
+    aiPanel.classList.toggle("docked", docked);
+    aiPanel.classList.toggle("dock-left", docked && left);
+    aiPanel.classList.toggle("dock-right", docked && !left);
+    const dockBtn = document.getElementById("ai-dock");
+    if (dockBtn) {
+      dockBtn.title = docked ? "Als schwebendes Fenster lösen" : "Als Seitenleiste andocken";
+      dockBtn.firstElementChild.textContent = docked ? "picture_in_picture" : left ? "dock_to_left" : "dock_to_right";
+    }
+    const w = aiDockWidth();
+    if (window.sofiaSetPanelInsets) {
+      const push = open && docked && !aiNarrow() ? w : 0;
+      window.sofiaSetPanelInsets("ai", left ? push : 0, left ? 0 : push);
+    }
+    if (docked) {
+      aiLastOffset = aiDockOffset();
+      const off = aiLastOffset + "px";
+      Object.assign(aiPanel.style, {
+        width: w + "px",
+        top: "",
+        bottom: "",
+        left: left ? "calc(var(--pages-inset, 0px) + " + off + ")" : "auto",
+        right: left ? "auto" : off,
+      });
+    } else {
+      aiPanel.style.width = "";
+      aiPlace();
+    }
+  }
   function aiOpen() {
     if (!aiPanel) return;
     aiPanel.classList.remove("hidden");
     document.getElementById("btn-ai")?.classList.add("active");
-    aiPlace();
+    aiApplyLayout();
     aiLoadModels();
     // Touch: Tastatur nicht von selbst aufklappen (verdeckt sonst das Blatt)
     if (!(window.matchMedia && matchMedia("(pointer: coarse)").matches)) setTimeout(() => aiInput && aiInput.focus(), 50);
@@ -21507,6 +21567,7 @@
   function aiClose() {
     if (aiPanel) aiPanel.classList.add("hidden");
     document.getElementById("btn-ai")?.classList.remove("active");
+    aiApplyLayout();
   }
   function aiAutoGrow() {
     if (!aiInput) return;
@@ -21518,17 +21579,23 @@
   aiPanel?.addEventListener("pointerdown", (e) => e.stopPropagation());
   document.getElementById("btn-ai")?.addEventListener("click", (e) => {
     e.stopPropagation();
-    if (aiPanel && !aiPanel.classList.contains("hidden")) aiClose();
+    if (aiIsOpen()) aiClose();
     else aiOpen();
   });
+  document.getElementById("ai-dock")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    aiLayout.docked = !aiLayout.docked;
+    aiSaveLayout();
+    aiApplyLayout();
+  });
 
-  // KI-Fenster verschieben: am Kopf ziehen (nicht auf Knoepfen/Auswahl), Lage bleibt gespeichert
+  // schwebendes Fenster: Lage bleibt gespeichert
   let aiPos = null;
   try {
     aiPos = JSON.parse(lsGetRaw("sofianotes-ai-pos") || "null");
   } catch (err) {}
   function aiPlace() {
-    if (!aiPanel || aiPanel.classList.contains("hidden")) return;
+    if (!aiIsOpen() || aiLayout.docked) return;
     if (!aiPos || !Number.isFinite(aiPos.x) || !Number.isFinite(aiPos.y)) {
       aiPanel.style.left = aiPanel.style.top = "";
       aiPanel.style.right = aiPanel.style.bottom = "";
@@ -21542,8 +21609,17 @@
     aiPanel.style.left = x + "px";
     aiPanel.style.top = y + "px";
   }
-  window.addEventListener("resize", aiPlace);
-  window.addEventListener("orientationchange", () => setTimeout(aiPlace, 300));
+  const aiRelayout = () => {
+    if (aiIsOpen()) aiApplyLayout();
+  };
+  window.addEventListener("resize", aiRelayout);
+  window.addEventListener("orientationchange", () => setTimeout(aiRelayout, 300));
+  // Chat/Tagesplan gehen auf oder zu: angedockt daneben bleiben
+  if (aiPanel)
+    new MutationObserver(() => {
+      if (!aiIsOpen() || !aiLayout.docked) return;
+      if (aiDockOffset() !== aiLastOffset) aiApplyLayout();
+    }).observe(document.documentElement, { attributes: true, attributeFilter: ["style"] });
   (() => {
     const head = aiPanel && aiPanel.querySelector(".ai-head");
     if (!head) return;
@@ -21551,22 +21627,51 @@
     head.addEventListener("pointerdown", (e) => {
       if (e.target.closest("button, select")) return;
       e.preventDefault();
-      const r = aiPanel.getBoundingClientRect();
-      drag = { id: e.pointerId, dx: e.clientX - r.left, dy: e.clientY - r.top };
-      aiPanel.classList.add("dragging");
+      drag = { id: e.pointerId, sx: e.clientX, sy: e.clientY, live: false };
       try {
         head.setPointerCapture(e.pointerId);
       } catch (err) {}
     });
+    function startDrag(e) {
+      drag.live = true;
+      if (aiLayout.docked) {
+        // aus der Seitenleiste herausziehen: wird ein Fenster unter dem Finger
+        aiLayout.docked = false;
+        const w = Math.min(420, window.innerWidth - 32);
+        aiPos = { x: e.clientX - w / 2, y: e.clientY - 24 };
+        aiApplyLayout();
+      }
+      const r = aiPanel.getBoundingClientRect();
+      drag.dx = e.clientX - r.left;
+      drag.dy = e.clientY - r.top;
+      aiPanel.classList.add("dragging");
+    }
     head.addEventListener("pointermove", (e) => {
       if (!drag || e.pointerId !== drag.id) return;
+      if (!drag.live) {
+        if (Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < 8) return;
+        startDrag(e);
+      }
       aiPos = { x: e.clientX - drag.dx, y: e.clientY - drag.dy };
       aiPlace();
+      aiPanel.classList.toggle("dock-hint-left", e.clientX < 24);
+      aiPanel.classList.toggle("dock-hint-right", e.clientX > window.innerWidth - 24);
     });
     const end = (e) => {
       if (!drag || e.pointerId !== drag.id) return;
+      const was = drag.live;
       drag = null;
-      aiPanel.classList.remove("dragging");
+      aiPanel.classList.remove("dragging", "dock-hint-left", "dock-hint-right");
+      if (!was) return;
+      // Finger am Rand losgelassen: dort andocken
+      if (e.clientX < 24 || e.clientX > window.innerWidth - 24) {
+        aiLayout.docked = true;
+        aiLayout.side = e.clientX < 24 ? "left" : "right";
+        aiSaveLayout();
+        aiApplyLayout();
+        return;
+      }
+      aiSaveLayout();
       const r = aiPanel.getBoundingClientRect();
       aiPos = { x: r.left, y: r.top };
       try {
@@ -21575,22 +21680,52 @@
     };
     head.addEventListener("pointerup", end);
     head.addEventListener("pointercancel", end);
-    // Doppeltipp auf den Kopf: zurueck in die Ecke
+    // Doppeltipp auf den Kopf: wieder als Seitenleiste andocken
     head.addEventListener("dblclick", (e) => {
       if (e.target.closest("button, select")) return;
-      aiPos = null;
-      try {
-        localStorage.removeItem("sofianotes-ai-pos");
-      } catch (err) {}
-      aiPlace();
+      aiLayout.docked = true;
+      aiSaveLayout();
+      aiApplyLayout();
     });
+  })();
+  // Breite der angedockten Leiste: am inneren Rand ziehen
+  (() => {
+    const edge = document.getElementById("ai-dock-edge");
+    if (!edge) return;
+    let rz = null;
+    edge.addEventListener("pointerdown", (e) => {
+      if (!aiLayout.docked) return;
+      e.preventDefault();
+      e.stopPropagation();
+      rz = { id: e.pointerId, x: e.clientX, w: aiDockWidth() };
+      aiPanel.classList.add("resizing");
+      try {
+        edge.setPointerCapture(e.pointerId);
+      } catch (err) {}
+    });
+    edge.addEventListener("pointermove", (e) => {
+      if (!rz || e.pointerId !== rz.id) return;
+      const dx = e.clientX - rz.x;
+      aiLayout.width = rz.w + (aiLayout.side === "left" ? dx : -dx);
+      aiLayout.width = aiDockWidth();
+      aiApplyLayout();
+    });
+    const end = (e) => {
+      if (!rz || e.pointerId !== rz.id) return;
+      rz = null;
+      aiPanel.classList.remove("resizing");
+      aiSaveLayout();
+    };
+    edge.addEventListener("pointerup", end);
+    edge.addEventListener("pointercancel", end);
   })();
 
   // Bereich waehlen: Rechteck aufziehen (auch ueber leerem Papier oder einer PDF-Seite),
   // der Ausschnitt kommt als Zitat ins KI-Fenster
   function aiPickArea() {
     if (!currentBoardId) return showToast("Erst ein Blatt öffnen");
-    const wasOpen = aiPanel && !aiPanel.classList.contains("hidden");
+    const wasOpen = aiIsOpen();
+    // nur ausblenden (Platz der Leiste bleibt), damit das Blatt beim Aufziehen nicht springt
     if (aiPanel) aiPanel.classList.add("hidden");
     const ov = document.createElement("div");
     ov.className = "ai-area-overlay";
