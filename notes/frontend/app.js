@@ -21930,11 +21930,164 @@
     aiSetQuote(null);
   });
 
+  // ---- Mathe im KI-Chat: $...$ / $$...$$ / \(...\) / \[...\] werden mit KaTeX gesetzt ----
+  // Zerlegt Text in Stuecke {text} und {tex, display}. Einzelne $ (z. B. "5 $") bleiben Text.
+  function aiMathParts(text) {
+    const out = [];
+    const re = /\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]|\\\(([\s\S]+?)\\\)|\$(?!\s)([^$\n]+?)(?<!\s)\$(?!\d)/g;
+    let last = 0;
+    let m;
+    while ((m = re.exec(text))) {
+      if (m.index > last) out.push({ text: text.slice(last, m.index) });
+      const display = m[1] != null || m[2] != null;
+      out.push({ tex: (m[1] ?? m[2] ?? m[3] ?? m[4]).trim(), display });
+      last = re.lastIndex;
+    }
+    if (last < text.length) out.push({ text: text.slice(last) });
+    return out;
+  }
+  function aiHasMath(text) {
+    return aiMathParts(String(text || "")).some((p) => p.tex != null);
+  }
+  function aiRenderMath(el, text) {
+    const parts = aiMathParts(String(text || ""));
+    const kx = window.katex;
+    el.textContent = "";
+    for (const p of parts) {
+      if (p.tex == null) {
+        el.appendChild(document.createTextNode(p.text));
+        continue;
+      }
+      const span = document.createElement(p.display ? "div" : "span");
+      span.className = p.display ? "ai-math ai-math-block" : "ai-math";
+      try {
+        if (!kx) throw new Error("no katex");
+        kx.render(p.tex, span, { displayMode: p.display, throwOnError: false, strict: "ignore", output: "htmlAndMathml" });
+      } catch (err) {
+        span.textContent = aiPlainMath(p.tex);
+      }
+      el.appendChild(span);
+    }
+  }
+  // Text mit Mathe ins Element; KaTeX bei Bedarf nachladen (offline: lesbarer Klartext)
+  function aiSetRich(el, text) {
+    el.textContent = aiHasMath(text) ? aiPlainMathText(text) : text;
+    if (!aiHasMath(text)) return;
+    if (window.katex) return aiRenderMath(el, text);
+    if (window.ensureKatex)
+      window
+        .ensureKatex()
+        .then(() => {
+          const atBottom = aiLogEl && aiLogEl.scrollHeight - aiLogEl.scrollTop - aiLogEl.clientHeight < 40;
+          const acts = el.querySelector(".ai-msg-acts");
+          aiRenderMath(el, text);
+          if (acts) el.appendChild(acts);
+          if (atBottom) aiLogEl.scrollTop = aiLogEl.scrollHeight;
+        })
+        .catch(() => {});
+  }
+  // LaTeX -> gut lesbarer Klartext (fuers Blatt, Kopieren und als Ersatz ohne KaTeX)
+  const AI_SUP = { "0": "⁰", "1": "¹", "2": "²", "3": "³", "4": "⁴", "5": "⁵", "6": "⁶", "7": "⁷", "8": "⁸", "9": "⁹", "+": "⁺", "-": "⁻", "=": "⁼", "(": "⁽", ")": "⁾", n: "ⁿ", i: "ⁱ", x: "ˣ" };
+  const AI_SUB = { "0": "₀", "1": "₁", "2": "₂", "3": "₃", "4": "₄", "5": "₅", "6": "₆", "7": "₇", "8": "₈", "9": "₉", "+": "₊", "-": "₋", "=": "₌", "(": "₍", ")": "₎" };
+  const AI_SYM = {
+    cdot: "·", times: "×", div: "÷", pm: "±", mp: "∓", le: "≤", leq: "≤", ge: "≥", geq: "≥", neq: "≠", ne: "≠", approx: "≈", equiv: "≡",
+    infty: "∞", to: "→", rightarrow: "→", Rightarrow: "⇒", leftarrow: "←", Leftrightarrow: "⇔", implies: "⇒", iff: "⇔", degree: "°", circ: "°",
+    alpha: "α", beta: "β", gamma: "γ", delta: "δ", Delta: "Δ", epsilon: "ε", varepsilon: "ε", eta: "η", theta: "θ", lambda: "λ", mu: "μ", pi: "π", rho: "ρ",
+    sigma: "σ", Sigma: "Σ", tau: "τ", phi: "φ", varphi: "φ", omega: "ω", Omega: "Ω", sum: "Σ", prod: "∏", int: "∫", partial: "∂", nabla: "∇",
+    in: "∈", notin: "∉", subset: "⊂", cup: "∪", cap: "∩", emptyset: "∅", forall: "∀", exists: "∃", angle: "∠", perp: "⊥", parallel: "∥", ldots: "…", dots: "…", cdots: "⋯",
+    sin: "sin", cos: "cos", tan: "tan", log: "log", ln: "ln", lim: "lim", max: "max", min: "min", percent: "%",
+  };
+  function aiGroup(s, i) {
+    // liest {…} (verschachtelt) oder ein einzelnes Zeichen/Befehl ab Position i
+    while (s[i] === " ") i++;
+    if (s[i] === "{") {
+      let d = 0;
+      for (let j = i; j < s.length; j++) {
+        if (s[j] === "{") d++;
+        else if (s[j] === "}" && --d === 0) return [s.slice(i + 1, j), j + 1];
+      }
+      return [s.slice(i + 1), s.length];
+    }
+    if (s[i] === "\\") {
+      const m = /^\\[a-zA-Z]+/.exec(s.slice(i));
+      if (m) return [m[0], i + m[0].length];
+    }
+    return [s[i] || "", i + 1];
+  }
+  function aiPlainMath(tex) {
+    let s = String(tex || "");
+    let out = "";
+    const wrap = (x) => (/^[\w.²³]+$/.test(x) ? x : "(" + x + ")");
+    for (let i = 0; i < s.length; ) {
+      const c = s[i];
+      if (c === "^" || c === "_") {
+        const [g, j] = aiGroup(s, i + 1);
+        const plain = aiPlainMath(g);
+        const map = c === "^" ? AI_SUP : AI_SUB;
+        const all = [...plain].every((ch) => map[ch]);
+        out += all && plain ? [...plain].map((ch) => map[ch]).join("") : (c === "^" ? "^" : "_") + wrap(plain);
+        i = j;
+        continue;
+      }
+      if (c === "{" || c === "}") {
+        i++;
+        continue;
+      }
+      if (c === "\\") {
+        const m = /^\\([a-zA-Z]+|.)/.exec(s.slice(i));
+        const name = m ? m[1] : "";
+        i += m ? m[0].length : 1;
+        if (name === "frac" || name === "dfrac" || name === "tfrac") {
+          const [a, j] = aiGroup(s, i);
+          const [b, k] = aiGroup(s, j);
+          out += wrap(aiPlainMath(a)) + "/" + wrap(aiPlainMath(b));
+          i = k;
+        } else if (name === "sqrt") {
+          let n = "";
+          if (s[i] === "[") {
+            const e = s.indexOf("]", i);
+            n = s.slice(i + 1, e);
+            i = e + 1;
+          }
+          const [a, j] = aiGroup(s, i);
+          out += (n ? (AI_SUP[n] || n) : "") + "√" + wrap(aiPlainMath(a));
+          i = j;
+        } else if (/^(text|mathrm|mathbf|mathit|operatorname|textbf|boldsymbol|vec|overline|bar|hat)$/.test(name)) {
+          const [a, j] = aiGroup(s, i);
+          out += aiPlainMath(a) + (name === "vec" ? "⃗" : "");
+          i = j;
+        } else if (name === "left" || name === "right" || name === "displaystyle") {
+          // nur Klammer-Groesse
+        } else if (name === "quad" || name === "qquad") out += "  ";
+        else if (name === "," || name === ";" || name === ":" || name === " " || name === "!") out += name === "!" ? "" : " ";
+        else if (name === "\\\\" || name === "\\") out += "\n";
+        else if (name === "{" || name === "}" || name === "%" || name === "$" || name === "_" || name === "&") out += name;
+        else if (AI_SYM[name] != null) out += AI_SYM[name];
+        else out += name;
+        continue;
+      }
+      if (c === "&") {
+        i++;
+        continue;
+      }
+      out += c;
+      i++;
+    }
+    return out.replace(/[ \t]{3,}/g, "  ");
+  }
+  function aiPlainMathText(text) {
+    return aiMathParts(String(text || ""))
+      .map((p) => (p.tex == null ? p.text : p.display ? "\n" + aiPlainMath(p.tex) + "\n" : aiPlainMath(p.tex)))
+      .join("")
+      .replace(/\n{3,}/g, "\n\n");
+  }
+
   function aiAddMsg(kind, text, acts) {
     if (!aiLogEl) return null;
     const el = document.createElement("div");
     el.className = "ai-msg " + kind;
-    el.textContent = text;
+    if (kind === "err") el.textContent = text;
+    else aiSetRich(el, text);
     if (acts && acts.length) {
       const row = document.createElement("div");
       row.className = "ai-msg-acts";
@@ -22043,12 +22196,12 @@
       aiTurns.push({ role: "model", text: shown });
       const acts = lines ? aiFillActs() : [];
       if (answer) {
-        acts.push({ label: "Aufs Blatt", run: () => aiTextToBoard(answer) });
+        acts.push({ label: "Aufs Blatt", run: () => aiTextToBoard(aiPlainMathText(answer)) });
         acts.push({
           label: "Kopieren",
           run: () => {
             try {
-              navigator.clipboard.writeText(answer);
+              navigator.clipboard.writeText(aiPlainMathText(answer));
               showToast("Kopiert");
             } catch (err) {}
           },
@@ -22119,9 +22272,30 @@
     if (aiSendBtn) aiSendBtn.disabled = on;
     if (aiFillBtn) aiFillBtn.disabled = on;
   }
+  // LaTeX im JSON ohne verdoppelte Backslashes ("\frac" wuerde sonst zu Seitenvorschub + "rac"):
+  // bekannte Befehle und ungueltige Escapes werden vor dem Einlesen verdoppelt
+  const AI_TEX_CMDS = new Set(
+    ("frac dfrac tfrac sqrt cdot cdots times div pm mp neq ne le leq ge geq approx equiv infty to rightarrow Rightarrow leftarrow " +
+      "Leftrightarrow implies iff text textbf mathrm mathbf mathit operatorname left right vec overline bar hat quad qquad ldots dots " +
+      "sin cos tan log ln lim sum prod int partial nabla alpha beta gamma delta Delta epsilon varepsilon eta theta lambda mu pi rho " +
+      "sigma Sigma tau phi varphi omega Omega circ degree in notin subset cup cap emptyset forall exists angle perp parallel displaystyle begin end")
+      .split(" ")
+  );
+  function aiFixTexEscapes(t) {
+    return t.replace(/\\\\|\\([a-zA-Z]+|[^a-zA-Z])/g, (m, name) => {
+      if (m === "\\\\") return m;
+      if (/^[a-zA-Z]/.test(name)) {
+        if (AI_TEX_CMDS.has(name)) return "\\\\" + name;
+        return /^[bfnrtu]/.test(name) ? m : "\\\\" + name;
+      }
+      return /["\\/]/.test(name) ? m : "\\\\" + name;
+    });
+  }
   function aiParseJson(text) {
     let t = String(text || "").trim();
     t = t.replace(/^```(?:json)?\s*/i, "").replace(/```\s*$/, "");
+    // vorher reparieren: "\frac" ist gueltiges JSON (\f), wuerde aber die Formel zerstoeren
+    t = aiFixTexEscapes(t);
     try {
       return JSON.parse(t);
     } catch (err) {
@@ -22206,7 +22380,8 @@
     const seen = new Set();
     for (const it of Array.isArray(fills) ? fills : []) {
       const i = Number(it && it.field);
-      const t = String((it && it.text) || "").trim();
+      // aufs Blatt kommt Klartext (x², √(…)), kein LaTeX
+      const t = aiPlainMathText(String((it && it.text) || "")).trim();
       if (!Number.isInteger(i) || i < 0 || i >= fields.length || !t || seen.has(i)) continue;
       seen.add(i);
       const f = fields[i];

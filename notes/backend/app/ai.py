@@ -180,7 +180,9 @@ SYSTEM = (
     "- Sollst du Text schreiben oder verbessern, gib nur den Text aus, ohne Erklaerung drumherum.\n"
     "- Rechnungen: zeige den Rechenweg kurz in einzelnen Schritten.\n"
     "- Bist du dir nicht sicher, sag das statt zu raten.\n"
-    "- Kein Markdown mit # oder **, das Heft zeigt reinen Text."
+    "- Kein Markdown mit # oder **.\n"
+    + "- Mathe (Formeln, Hochzahlen, Brueche, Wurzeln, Indizes, griechische Buchstaben) immer als LaTeX: im Satz $...$, "
+    "eigene Formelzeilen $$...$$ (z. B. $x^2$, $\\frac{a}{b}$, $\\sqrt{x}$). Der Chat zeigt das als echte Formel an."
 )
 
 
@@ -194,7 +196,8 @@ FILL_SYSTEM = (
     "- Felder, in denen schon etwas steht, nicht nochmal ausfuellen.\n"
     "- Antworten auf Deutsch und kurz: sie muessen in die Zeile passen.\n"
     "- Ankreuzfelder: 'x' als Text, wenn angekreuzt werden soll.\n"
-    "- Keine Erklaerung drumherum, kein Markdown."
+    "- Keine Erklaerung drumherum, kein Markdown.\n"
+    "- Mathe im Feldtext ohne LaTeX, mit normalen Zeichen: x², ½, √(2), ·, ≤."
 )
 
 
@@ -210,6 +213,8 @@ CHAT_SYSTEM = (
     "- Feldtexte kurz, damit sie in die Zeile passen. Ankreuzfelder: 'x'.\n"
     "- Soll er pruefen/kontrollieren: sag in 'antwort' klar, was stimmt und was falsch ist (mit Nummer/Aufgabe).\n"
     "- 'antwort': Deutsch, locker per Du, kurz, ohne Floskeln, kein Markdown mit # oder **. Rechnungen mit kurzem Rechenweg.\n"
+    "- Mathe in 'antwort' als LaTeX: im Satz $...$, eigene Formelzeilen $$...$$ (Backslashes im JSON verdoppeln). Der Chat zeigt das als echte Formel an.\n"
+    "- Mathe in 'fills' ohne LaTeX, mit normalen Zeichen: x², ½, √(2), ·.\n"
     "- Bist du dir nicht sicher, sag das statt zu raten."
 )
 

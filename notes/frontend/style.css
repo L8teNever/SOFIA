@@ -6837,3 +6837,8 @@ html[data-theme="dark"] .ai-panel .ai-input-row textarea,
 html[data-theme="dark"] .ai-panel .ai-msg.ai { background: #2b2930; border-color: rgba(255, 255, 255, 0.08); }
 html[data-theme="dark"] .ai-panel.docked .ai-dock-edge::after { background: rgba(208, 188, 255, 0.55); }
 .ai-panel .ai-log { min-height: 0; }
+/* Mathe im KI-Chat (KaTeX) */
+.ai-msg .ai-math { white-space: normal; }
+.ai-msg .ai-math .katex { font-size: 1.12em; }
+.ai-msg .ai-math-block { display: block; margin: 6px 0; overflow-x: auto; overflow-y: hidden; max-width: 100%; -webkit-overflow-scrolling: touch; }
+.ai-msg .ai-math-block .katex-display { margin: 0; }

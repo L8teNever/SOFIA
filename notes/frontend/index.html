@@ -1620,6 +1620,19 @@
     window.sofiaPrefetchPdfWorker = function () {
       return fetch(PDFJS_LOCAL + "pdf.worker.min.js" + PDFJS_V).catch(function () {});
     };
+    // KaTeX (Mathe im KI-Chat) liegt ebenfalls lokal; CSS beim ersten Gebrauch dazuladen
+    var KATEX_LOCAL = "/vendor/katex/";
+    var KATEX_V = "?v=0.16.47";
+    window.ensureKatex = function () {
+      if (!document.getElementById("katex-css")) {
+        var l = document.createElement("link");
+        l.id = "katex-css";
+        l.rel = "stylesheet";
+        l.href = KATEX_LOCAL + "katex.min.css" + KATEX_V;
+        document.head.appendChild(l);
+      }
+      return load(KATEX_LOCAL + "katex.min.js" + KATEX_V).then(function () { return window.katex; });
+    };
     window.ensureTf = function () {
       return load("https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@4.22.0/dist/tf.min.js").then(function () { return window.tf; });
     };
