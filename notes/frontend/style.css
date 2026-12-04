@@ -6862,3 +6862,175 @@ html[data-theme="dark"] .ai-panel.docked .ai-dock-edge::after { background: rgba
 html[data-theme="dark"] .ai-quote-n, html[data-theme="dark"] .ai-area-box.ai-area-taken::after { background: #d0bcff; color: #241b33; }
 html[data-theme="dark"] .ai-area-hint .ai-area-done { background: #d0bcff; color: #241b33; }
 html[data-theme="dark"] .ai-quote-x { background: #e6e0e9; color: #1c1b1f; }
+
+/* ---- Bereich waehlen: nur Stift/Maus zieht auf, Finger bewegt das Blatt ---- */
+.ai-area-overlay { pointer-events: none; background: rgba(103, 80, 164, 0.05); cursor: default; }
+.ai-area-overlay .ai-area-hint { pointer-events: auto; }
+.ai-area-hint .ai-area-finger { width: 34px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
+.ai-area-hint .ai-area-finger.hidden { display: none; }
+.ai-area-hint .ai-area-finger.active { background: #e8def8; color: #1d192b; border-color: transparent; }
+.ai-area-hint .ai-area-finger .material-symbols-rounded { font-size: 18px; color: inherit; }
+
+/* =====================================================================
+   KI-Leiste im Material 3 Expressive Stil (Android 16)
+   Tokens: Surface-Container, Tonal-Flaechen, grosse Rundungen, Pillen
+   ===================================================================== */
+.ai-panel {
+  --m3-surface: #fef7ff;
+  --m3-container-low: #f7f2fa;
+  --m3-container: #f3edf7;
+  --m3-container-high: #ece6f0;
+  --m3-container-highest: #e6e0e9;
+  --m3-on-surface: #1d1b20;
+  --m3-on-surface-var: #49454f;
+  --m3-outline-var: #cac4d0;
+  --m3-primary: #6750a4;
+  --m3-on-primary: #ffffff;
+  --m3-primary-container: #eaddff;
+  --m3-on-primary-container: #21005d;
+  --m3-secondary-container: #e8def8;
+  --m3-on-secondary-container: #1d192b;
+  --m3-tertiary-container: #ffd8e4;
+  --m3-on-tertiary-container: #31111d;
+  --m3-error-container: #f9dedc;
+  --m3-on-error-container: #410e0b;
+  color: var(--m3-on-surface);
+  font-family: 'Google Sans Flex', 'Google Sans', 'Roboto Flex', 'Inter', sans-serif;
+}
+html[data-theme="dark"] .ai-panel {
+  --m3-surface: #141218;
+  --m3-container-low: #1d1b20;
+  --m3-container: #211f26;
+  --m3-container-high: #2b2930;
+  --m3-container-highest: #36343b;
+  --m3-on-surface: #e6e0e9;
+  --m3-on-surface-var: #cac4d0;
+  --m3-outline-var: #49454f;
+  --m3-primary: #d0bcff;
+  --m3-on-primary: #381e72;
+  --m3-primary-container: #4f378b;
+  --m3-on-primary-container: #eaddff;
+  --m3-secondary-container: #4a4458;
+  --m3-on-secondary-container: #e8def8;
+  --m3-tertiary-container: #633b48;
+  --m3-on-tertiary-container: #ffd8e4;
+  --m3-error-container: #8c1d18;
+  --m3-on-error-container: #f9dedc;
+}
+.ai-panel.docked,
+.ai-panel:not(.docked),
+html[data-theme="dark"] .ai-panel.docked,
+html[data-theme="dark"] .ai-panel:not(.docked) { background: var(--m3-container-low); color: var(--m3-on-surface); }
+.ai-panel:not(.docked) { border: none; border-radius: 28px; }
+
+/* Kopf: Titel gross, Modell als tonale Pille, runde Icon-Knoepfe */
+.ai-panel .ai-head { gap: 4px; padding-left: 16px; }
+.ai-panel .ai-head-ico {
+  width: 36px; height: 36px; flex: 0 0 36px;
+  display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 12px; font-size: 22px;
+  background: var(--m3-primary-container); color: var(--m3-on-primary-container);
+  font-variation-settings: 'FILL' 1;
+}
+html[data-theme="dark"] .ai-panel .ai-head-ico { color: var(--m3-on-primary-container); }
+.ai-panel .ai-head strong { font: 500 22px/28px 'Google Sans Flex', 'Google Sans', sans-serif; letter-spacing: 0; margin: 0 6px 0 6px; color: var(--m3-on-surface); }
+.ai-panel .ai-head .ai-model,
+html[data-theme="dark"] .ai-panel .ai-head .ai-model {
+  height: 36px; border-radius: 18px; border: none; padding: 0 30px 0 14px;
+  background: var(--m3-secondary-container) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 24 24'%3E%3Cpath fill='%2349454f' d='M7 10l5 5 5-5z'/%3E%3C/svg%3E") no-repeat right 8px center;
+  color: var(--m3-on-secondary-container);
+  font: 500 14px/20px 'Google Sans', 'Inter', sans-serif; letter-spacing: 0.1px;
+  -webkit-appearance: none; appearance: none;
+}
+html[data-theme="dark"] .ai-panel .ai-head .ai-model {
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='20' height='20' viewBox='0 0 24 24'%3E%3Cpath fill='%23cac4d0' d='M7 10l5 5 5-5z'/%3E%3C/svg%3E");
+}
+.ai-panel .hw-panel-btn,
+html[data-theme="dark"] .ai-panel .hw-panel-btn {
+  width: 40px; height: 40px; border-radius: 20px; color: var(--m3-on-surface-var);
+  transition: background-color 0.15s, border-radius 0.2s cubic-bezier(0.2, 0, 0, 1);
+}
+.ai-panel .hw-panel-btn:hover { background: color-mix(in srgb, var(--m3-on-surface) 8%, transparent); }
+.ai-panel .hw-panel-btn:active { background: color-mix(in srgb, var(--m3-on-surface) 12%, transparent); border-radius: 12px; }
+
+/* Verlauf: eigene Nachricht als Primaer-Blase, KI-Antwort als Flaeche ohne Rahmen */
+.ai-panel .ai-log { gap: 12px; padding: 8px 16px 12px; }
+.ai-panel .ai-msg { font: 400 15px/22px 'Google Sans', 'Inter', sans-serif; letter-spacing: 0.15px; padding: 12px 16px; border-radius: 24px; max-width: 88%; }
+.ai-panel .ai-msg.me,
+html[data-theme="dark"] .ai-panel .ai-msg.me { background: var(--m3-primary); color: var(--m3-on-primary); border-radius: 24px 24px 6px 24px; }
+.ai-panel .ai-msg.ai,
+html[data-theme="dark"] .ai-panel .ai-msg.ai { background: var(--m3-container-highest); color: var(--m3-on-surface); border: none; border-radius: 24px 24px 24px 6px; max-width: 100%; }
+.ai-panel .ai-msg.err,
+html[data-theme="dark"] .ai-panel .ai-msg.err { background: var(--m3-error-container); color: var(--m3-on-error-container); border-radius: 16px; }
+.ai-panel .ai-msg-acts { gap: 8px; margin-top: 10px; }
+.ai-panel .ai-msg-acts button,
+html[data-theme="dark"] .ai-panel .ai-msg-acts button {
+  height: 32px; padding: 0 14px; border-radius: 16px; border: none;
+  background: var(--m3-secondary-container); color: var(--m3-on-secondary-container);
+  font: 500 13px/20px 'Google Sans', 'Inter', sans-serif; letter-spacing: 0.1px;
+}
+.ai-panel .ai-msg-acts button:first-child { background: var(--m3-primary); color: var(--m3-on-primary); }
+.ai-panel .ai-msg-quotes img { border-radius: 10px; }
+
+/* "denkt nach": Expressive-Ladeanzeige (pulsierende Form) */
+.ai-panel .ai-typing { display: inline-flex; align-items: center; gap: 10px; opacity: 1; color: var(--m3-on-surface-var); font: 500 13px/20px 'Google Sans', sans-serif; padding: 6px 4px; }
+.ai-panel .ai-typing::before {
+  content: ""; width: 22px; height: 22px; flex: 0 0 22px; background: var(--m3-primary);
+  animation: m3-morph 1.1s cubic-bezier(0.2, 0, 0, 1) infinite alternate, m3-spin 2.2s linear infinite;
+}
+@keyframes m3-morph {
+  0% { border-radius: 50%; scale: 0.8; }
+  50% { border-radius: 30% 70% 70% 30% / 30% 30% 70% 70%; scale: 1; }
+  100% { border-radius: 8px; scale: 0.85; }
+}
+@keyframes m3-spin { to { rotate: 360deg; } }
+@media (prefers-reduced-motion: reduce) { .ai-panel .ai-typing::before { animation: none; border-radius: 50%; } }
+
+/* Schnellaktionen: tonale Vorschlags-Chips, eine Zeile zum Wischen */
+.ai-panel .ai-quick { flex-wrap: nowrap; overflow-x: auto; gap: 8px; padding: 8px 16px 2px; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
+.ai-panel .ai-quick::-webkit-scrollbar { display: none; }
+.ai-panel .ai-quick button,
+html[data-theme="dark"] .ai-panel .ai-quick button {
+  flex: 0 0 auto; height: 32px; padding: 0 16px; border-radius: 16px;
+  border: 1px solid var(--m3-outline-var); background: transparent; color: var(--m3-on-surface-var);
+  font: 500 13px/20px 'Google Sans', 'Inter', sans-serif; letter-spacing: 0.1px;
+  transition: background-color 0.15s, border-radius 0.2s cubic-bezier(0.2, 0, 0, 1);
+}
+.ai-panel .ai-quick button:hover { background: color-mix(in srgb, var(--m3-on-surface) 8%, transparent); }
+.ai-panel .ai-quick button:active { transform: none; border-radius: 8px; }
+.ai-panel .ai-quick #ai-fill,
+html[data-theme="dark"] .ai-panel .ai-quick #ai-fill { border-color: transparent; background: var(--m3-tertiary-container); color: var(--m3-on-tertiary-container); }
+
+/* Eingabe: gefuellte Pille + Senden als Expressive-FAB (eckig-rund, wird beim Druecken runder) */
+.ai-panel .ai-input-row { gap: 8px; align-items: flex-end; padding: 10px 16px 16px; }
+.ai-panel .ai-input-row textarea,
+html[data-theme="dark"] .ai-panel .ai-input-row textarea {
+  min-height: 48px; border-radius: 24px; border: none; padding: 13px 18px;
+  background: var(--m3-container-high); color: var(--m3-on-surface);
+  font: 400 15px/22px 'Google Sans', 'Inter', sans-serif; outline: none;
+  transition: box-shadow 0.15s;
+}
+.ai-panel .ai-input-row textarea::placeholder { color: var(--m3-on-surface-var); opacity: 0.85; }
+.ai-panel .ai-input-row textarea:focus { box-shadow: inset 0 0 0 2px var(--m3-primary); }
+.ai-panel .ai-send,
+html[data-theme="dark"] .ai-panel .ai-send {
+  width: 48px; height: 48px; border-radius: 16px; background: var(--m3-primary-container); color: var(--m3-on-primary-container);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.15);
+  transition: border-radius 0.25s cubic-bezier(0.2, 0, 0, 1), background-color 0.15s;
+}
+.ai-panel .ai-send:active { border-radius: 24px; }
+.ai-panel .ai-send .material-symbols-rounded { font-variation-settings: 'FILL' 1; }
+
+/* markierte Stellen: Karte auf Container-Flaeche */
+.ai-panel .ai-quote,
+html[data-theme="dark"] .ai-panel .ai-quote { background: var(--m3-container); border-radius: 20px; margin: 0 16px 8px; }
+.ai-panel .ai-quote-item { border-radius: 14px; }
+.ai-panel .ai-quote-item img { border-radius: 14px; }
+.ai-panel .ai-quote-n { background: var(--m3-primary); color: var(--m3-on-primary); }
+.ai-panel .ai-quote-x { background: var(--m3-on-surface); color: var(--m3-container-low); }
+.ai-panel .ai-quote-info { color: var(--m3-on-surface-var); opacity: 1; }
+.ai-panel .ai-quote-side .hw-panel-btn { width: 36px; height: 36px; border-radius: 18px; }
+.ai-panel #ai-quote-add { background: var(--m3-secondary-container); color: var(--m3-on-secondary-container); }
+
+/* Rand zum Breiter-Ziehen in der Primaerfarbe */
+.ai-panel.docked .ai-dock-edge::after { background: color-mix(in srgb, var(--m3-primary) 55%, transparent); width: 4px; left: 7px; height: 48px; margin-top: -24px; }

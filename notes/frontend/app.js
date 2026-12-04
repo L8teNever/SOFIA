@@ -21730,85 +21730,124 @@
     edge.addEventListener("pointercancel", end);
   })();
 
-  // Bereiche waehlen: Rechtecke aufziehen (auch ueber leerem Papier oder einer PDF-Seite). Man kann
-  // mehrere nacheinander aufziehen; jeder kommt sofort als nummerierter Ausschnitt ins KI-Fenster.
-  // "Fertig" (oder Esc) schliesst die Auswahl.
+  // Bereiche waehlen: Rechtecke mit dem Stift (oder der Maus) aufziehen - auch ueber leerem Papier
+  // oder einer PDF-Seite. Der Finger bewegt und zoomt dabei ganz normal das Blatt. Man kann mehrere
+  // nacheinander aufziehen; jeder kommt sofort als nummerierter Ausschnitt ins KI-Fenster.
+  // Ohne Stift (Handy): Umschalter "Finger waehlt" im Hinweis. "Fertig" (oder Esc) beendet.
+  let aiPickFinger = false;
   function aiPickArea() {
     if (!currentBoardId) return showToast("Erst ein Blatt öffnen");
+    if (document.querySelector(".ai-area-overlay")) return;
     // nur ausblenden (Platz der Leiste bleibt), damit das Blatt beim Aufziehen nicht springt
     if (aiPanel) aiPanel.classList.add("hidden");
+    // Finger soll nur navigieren - auch wenn "Finger zeichnet" an ist
+    const fingerDrawBefore = fingerDrawEnabled;
+    fingerDrawEnabled = false;
     const ov = document.createElement("div");
     ov.className = "ai-area-overlay";
     ov.innerHTML =
-      '<div class="ai-area-hint"><span class="material-symbols-rounded">crop_free</span><span class="ai-area-msg">Bereich aufziehen – auch mehrere</span><button type="button" class="ai-area-done">Fertig</button></div><div class="ai-area-box hidden"></div>';
+      '<div class="ai-area-hint"><span class="material-symbols-rounded">crop_free</span><span class="ai-area-msg"></span>' +
+      '<button type="button" class="ai-area-finger" title="Auch mit dem Finger aufziehen"><span class="material-symbols-rounded">touch_app</span></button>' +
+      '<button type="button" class="ai-area-done">Fertig</button></div><div class="ai-area-box hidden"></div>';
     const box = ov.querySelector(".ai-area-box");
     const msg = ov.querySelector(".ai-area-msg");
+    const fingerBtn = ov.querySelector(".ai-area-finger");
     document.body.appendChild(ov);
     let st = null;
     let added = 0;
+    const marks = []; // {el, b} - in Blatt-Koordinaten, wandern beim Verschieben/Zoomen mit
+    const coarse = window.matchMedia && matchMedia("(pointer: coarse)").matches;
+    const syncMsg = () => {
+      fingerBtn.classList.toggle("active", aiPickFinger);
+      fingerBtn.classList.toggle("hidden", !coarse);
+      const how = aiPickFinger ? "Mit Finger oder Stift aufziehen" : coarse ? "Mit dem Stift aufziehen · Finger bewegt das Blatt" : "Bereich aufziehen";
+      msg.textContent = added ? (added === 1 ? "1 Bereich drin" : added + " Bereiche drin") + " – noch einer?" : how + " – auch mehrere";
+    };
+    syncMsg();
+    let raf = 0;
+    const placeMarks = () => {
+      for (const m of marks) {
+        const p0 = worldToScreen(m.b.minX, m.b.minY);
+        const p1 = worldToScreen(m.b.maxX, m.b.maxY);
+        Object.assign(m.el.style, { left: p0.x + "px", top: p0.y + "px", width: Math.max(0, p1.x - p0.x) + "px", height: Math.max(0, p1.y - p0.y) + "px" });
+      }
+      raf = requestAnimationFrame(placeMarks);
+    };
+    raf = requestAnimationFrame(placeMarks);
+    const selects = (e) => e.pointerType === "pen" || e.pointerType === "mouse" || (aiPickFinger && e.pointerType === "touch");
     const onKey = (e) => {
       if (e.key === "Escape" || e.key === "Enter") done();
     };
-    document.addEventListener("keydown", onKey);
-    const done = () => {
-      document.removeEventListener("keydown", onKey);
-      ov.remove();
-      aiOpen();
-    };
-    const add = (b, screen) => {
-      const image = captureWorldRect(b);
-      if (!image) return showToast("Bereich zu klein");
-      aiAddQuote({ image, text: aiKnownText([], b), world: b });
-      added++;
-      // aufgezogener Bereich bleibt mit Nummer sichtbar, damit man sieht, was schon drin ist
-      const mark = document.createElement("div");
-      mark.className = "ai-area-box ai-area-taken";
-      Object.assign(mark.style, { left: screen.x + "px", top: screen.y + "px", width: screen.w + "px", height: screen.h + "px" });
-      mark.dataset.n = String(aiQuotes.length);
-      ov.appendChild(mark);
-      msg.textContent = added === 1 ? "1 Bereich drin – noch einer?" : added + " Bereiche drin – noch einer?";
-    };
-    ov.querySelector(".ai-area-done").addEventListener("click", (e) => {
-      e.stopPropagation();
-      done();
-    });
-    ov.addEventListener("pointerdown", (e) => {
-      if (e.target.closest(".ai-area-hint")) return;
+    const onDown = (e) => {
+      if (st || !selects(e) || e.target.closest(".ai-area-hint")) return;
+      if (e.button != null && e.button > 0) return;
       e.preventDefault();
       e.stopPropagation();
       st = { id: e.pointerId, x: e.clientX, y: e.clientY };
-      try {
-        ov.setPointerCapture(e.pointerId);
-      } catch (err) {}
       box.classList.remove("hidden");
       Object.assign(box.style, { left: e.clientX + "px", top: e.clientY + "px", width: "0px", height: "0px" });
-    });
-    ov.addEventListener("pointermove", (e) => {
+    };
+    const onMove = (e) => {
       if (!st || e.pointerId !== st.id) return;
+      e.preventDefault();
+      e.stopPropagation();
       Object.assign(box.style, {
         left: Math.min(st.x, e.clientX) + "px",
         top: Math.min(st.y, e.clientY) + "px",
         width: Math.abs(e.clientX - st.x) + "px",
         height: Math.abs(e.clientY - st.y) + "px",
       });
-    });
-    const up = (e) => {
+    };
+    const onUp = (e) => {
       if (!st || e.pointerId !== st.id) return;
+      e.preventDefault();
+      e.stopPropagation();
       const x0 = Math.min(st.x, e.clientX);
       const y0 = Math.min(st.y, e.clientY);
       const x1 = Math.max(st.x, e.clientX);
       const y1 = Math.max(st.y, e.clientY);
       st = null;
       box.classList.add("hidden");
-      if (x1 - x0 < 12 || y1 - y0 < 12) return; // nur getippt: weiter warten
+      if (e.type === "pointercancel" || x1 - x0 < 12 || y1 - y0 < 12) return; // nur getippt
       const a = screenToWorld(x0, y0);
       const c = screenToWorld(x1, y1);
-      add({ minX: a.x, minY: a.y, maxX: c.x, maxY: c.y }, { x: x0, y: y0, w: x1 - x0, h: y1 - y0 });
+      const b = { minX: a.x, minY: a.y, maxX: c.x, maxY: c.y };
+      const image = captureWorldRect(b);
+      if (!image) return showToast("Bereich zu klein");
+      aiAddQuote({ image, text: aiKnownText([], b), world: b });
+      added++;
+      const mark = document.createElement("div");
+      mark.className = "ai-area-box ai-area-taken";
+      mark.dataset.n = String(aiQuotes.length);
+      ov.appendChild(mark);
+      marks.push({ el: mark, b });
+      syncMsg();
     };
-    ov.addEventListener("pointerup", up);
-    ov.addEventListener("pointercancel", () => {
-      st = null;
-      box.classList.add("hidden");
+    // auf dem Fenster abfangen (vor dem Blatt), damit der Stift nichts malt; Finger gehen durch
+    window.addEventListener("pointerdown", onDown, true);
+    window.addEventListener("pointermove", onMove, true);
+    window.addEventListener("pointerup", onUp, true);
+    window.addEventListener("pointercancel", onUp, true);
+    document.addEventListener("keydown", onKey);
+    function done() {
+      cancelAnimationFrame(raf);
+      window.removeEventListener("pointerdown", onDown, true);
+      window.removeEventListener("pointermove", onMove, true);
+      window.removeEventListener("pointerup", onUp, true);
+      window.removeEventListener("pointercancel", onUp, true);
+      document.removeEventListener("keydown", onKey);
+      fingerDrawEnabled = fingerDrawBefore;
+      ov.remove();
+      aiOpen();
+    }
+    fingerBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      aiPickFinger = !aiPickFinger;
+      syncMsg();
+    });
+    ov.querySelector(".ai-area-done").addEventListener("click", (e) => {
+      e.stopPropagation();
+      done();
     });
   }
   document.getElementById("ai-area")?.addEventListener("click", (e) => {
