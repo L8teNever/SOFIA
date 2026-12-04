@@ -6842,3 +6842,23 @@ html[data-theme="dark"] .ai-panel.docked .ai-dock-edge::after { background: rgba
 .ai-msg .ai-math .katex { font-size: 1.12em; }
 .ai-msg .ai-math-block { display: block; margin: 6px 0; overflow-x: auto; overflow-y: hidden; max-width: 100%; -webkit-overflow-scrolling: touch; }
 .ai-msg .ai-math-block .katex-display { margin: 0; }
+/* mehrere markierte Stellen: nummerierte Vorschaubilder, jedes mit x, daneben + und Alle-weg */
+.ai-panel .ai-quote { flex-wrap: wrap; align-items: center; gap: 4px 8px; padding: 8px 8px 6px 10px; margin: 0 14px 8px; }
+.ai-quote-list { flex: 1; min-width: 0; display: flex; gap: 8px; overflow-x: auto; padding: 6px 2px 2px; scrollbar-width: thin; -webkit-overflow-scrolling: touch; }
+.ai-quote-item { position: relative; flex: 0 0 auto; width: 64px; height: 64px; border-radius: 12px; background: #fff; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12); }
+.ai-quote-item img { width: 100%; height: 100%; object-fit: cover; border-radius: 12px; display: block; }
+.ai-quote-n { position: absolute; left: 4px; bottom: 4px; min-width: 18px; height: 18px; padding: 0 4px; box-sizing: border-box; border-radius: 9px; background: #6750a4; color: #fff; font: 700 11px/18px 'Google Sans', 'Inter', sans-serif; text-align: center; }
+.ai-quote-x { position: absolute; top: -6px; right: -6px; width: 22px; height: 22px; border-radius: 50%; border: none; padding: 0; background: #1c1b1f; color: #fff; display: flex; align-items: center; justify-content: center; cursor: pointer; }
+.ai-quote-x .material-symbols-rounded { font-size: 15px; }
+.ai-quote-side { display: flex; flex-direction: column; gap: 2px; }
+.ai-quote-side .hw-panel-btn { width: 36px; height: 36px; }
+.ai-quote-info { flex-basis: 100%; font: 500 11px/1.2 'Google Sans', 'Inter', sans-serif; opacity: 0.7; padding-left: 2px; }
+.ai-msg-quotes { display: flex; gap: 4px; flex-wrap: wrap; margin-bottom: 6px; }
+.ai-msg-quotes img { width: 46px; height: 46px; object-fit: cover; border-radius: 8px; background: #fff; }
+/* schon aufgezogene Bereiche bleiben sichtbar, mit Nummer */
+.ai-area-box.ai-area-taken { border-style: solid; background: rgba(103, 80, 164, 0.08); }
+.ai-area-box.ai-area-taken::after { content: attr(data-n); position: absolute; left: -2px; top: -24px; min-width: 22px; height: 22px; padding: 0 6px; box-sizing: border-box; border-radius: 11px; background: #6750a4; color: #fff; font: 700 12px/22px 'Google Sans', 'Inter', sans-serif; text-align: center; }
+.ai-area-hint .ai-area-done { background: #6750a4; color: #fff; border-color: transparent; }
+html[data-theme="dark"] .ai-quote-n, html[data-theme="dark"] .ai-area-box.ai-area-taken::after { background: #d0bcff; color: #241b33; }
+html[data-theme="dark"] .ai-area-hint .ai-area-done { background: #d0bcff; color: #241b33; }
+html[data-theme="dark"] .ai-quote-x { background: #e6e0e9; color: #1c1b1f; }

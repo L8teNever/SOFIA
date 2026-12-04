@@ -21499,10 +21499,9 @@
   const aiSendBtn = document.getElementById("ai-send");
   const aiModelSel = document.getElementById("ai-model");
   const aiQuoteEl = document.getElementById("ai-quote");
-  const aiQuoteImg = document.getElementById("ai-quote-img");
-  const aiQuoteTextEl = document.getElementById("ai-quote-text");
   let aiTurns = []; // {role, text, image} - geht so an den Server
-  let aiQuote = null; // {image, text, world: bbox}
+  let aiQuotes = []; // markierte Stellen fuer die naechste Nachricht: {image, text, world: bbox}
+  let aiLastWorld = null; // zuletzt mitgeschickte Stelle: dort landet "Aufs Blatt"
   let aiBusy = false;
 
   const aiModel = () => lsGetRaw("sofianotes-ai-model") || "";
@@ -21731,42 +21730,47 @@
     edge.addEventListener("pointercancel", end);
   })();
 
-  // Bereich waehlen: Rechteck aufziehen (auch ueber leerem Papier oder einer PDF-Seite),
-  // der Ausschnitt kommt als Zitat ins KI-Fenster
+  // Bereiche waehlen: Rechtecke aufziehen (auch ueber leerem Papier oder einer PDF-Seite). Man kann
+  // mehrere nacheinander aufziehen; jeder kommt sofort als nummerierter Ausschnitt ins KI-Fenster.
+  // "Fertig" (oder Esc) schliesst die Auswahl.
   function aiPickArea() {
     if (!currentBoardId) return showToast("Erst ein Blatt öffnen");
-    const wasOpen = aiIsOpen();
     // nur ausblenden (Platz der Leiste bleibt), damit das Blatt beim Aufziehen nicht springt
     if (aiPanel) aiPanel.classList.add("hidden");
     const ov = document.createElement("div");
     ov.className = "ai-area-overlay";
-    ov.innerHTML = '<div class="ai-area-hint"><span class="material-symbols-rounded">crop_free</span>Bereich aufziehen<button type="button">Abbrechen</button></div><div class="ai-area-box hidden"></div>';
+    ov.innerHTML =
+      '<div class="ai-area-hint"><span class="material-symbols-rounded">crop_free</span><span class="ai-area-msg">Bereich aufziehen – auch mehrere</span><button type="button" class="ai-area-done">Fertig</button></div><div class="ai-area-box hidden"></div>';
     const box = ov.querySelector(".ai-area-box");
+    const msg = ov.querySelector(".ai-area-msg");
     document.body.appendChild(ov);
     let st = null;
+    let added = 0;
     const onKey = (e) => {
-      if (e.key === "Escape") done(null);
+      if (e.key === "Escape" || e.key === "Enter") done();
     };
     document.addEventListener("keydown", onKey);
-    const done = (b) => {
+    const done = () => {
       document.removeEventListener("keydown", onKey);
       ov.remove();
-      if (b) {
-        const image = captureWorldRect(b);
-        if (!image) {
-          showToast("Bereich zu klein");
-        } else {
-          aiTurns = [];
-          if (aiLogEl) aiLogEl.innerHTML = "";
-          aiFillDiscard(true);
-          aiSetQuote({ image, text: aiKnownText([], b), world: b });
-        }
-        aiOpen();
-      } else if (wasOpen) aiOpen();
+      aiOpen();
     };
-    ov.querySelector("button").addEventListener("click", (e) => {
+    const add = (b, screen) => {
+      const image = captureWorldRect(b);
+      if (!image) return showToast("Bereich zu klein");
+      aiAddQuote({ image, text: aiKnownText([], b), world: b });
+      added++;
+      // aufgezogener Bereich bleibt mit Nummer sichtbar, damit man sieht, was schon drin ist
+      const mark = document.createElement("div");
+      mark.className = "ai-area-box ai-area-taken";
+      Object.assign(mark.style, { left: screen.x + "px", top: screen.y + "px", width: screen.w + "px", height: screen.h + "px" });
+      mark.dataset.n = String(aiQuotes.length);
+      ov.appendChild(mark);
+      msg.textContent = added === 1 ? "1 Bereich drin – noch einer?" : added + " Bereiche drin – noch einer?";
+    };
+    ov.querySelector(".ai-area-done").addEventListener("click", (e) => {
       e.stopPropagation();
-      done(null);
+      done();
     });
     ov.addEventListener("pointerdown", (e) => {
       if (e.target.closest(".ai-area-hint")) return;
@@ -21790,15 +21794,16 @@
     });
     const up = (e) => {
       if (!st || e.pointerId !== st.id) return;
-      const a = screenToWorld(Math.min(st.x, e.clientX), Math.min(st.y, e.clientY));
-      const c = screenToWorld(Math.max(st.x, e.clientX), Math.max(st.y, e.clientY));
-      const small = Math.abs(e.clientX - st.x) < 12 || Math.abs(e.clientY - st.y) < 12;
+      const x0 = Math.min(st.x, e.clientX);
+      const y0 = Math.min(st.y, e.clientY);
+      const x1 = Math.max(st.x, e.clientX);
+      const y1 = Math.max(st.y, e.clientY);
       st = null;
-      if (small) {
-        box.classList.add("hidden");
-        return; // nur getippt: weiter warten
-      }
-      done({ minX: a.x, minY: a.y, maxX: c.x, maxY: c.y });
+      box.classList.add("hidden");
+      if (x1 - x0 < 12 || y1 - y0 < 12) return; // nur getippt: weiter warten
+      const a = screenToWorld(x0, y0);
+      const c = screenToWorld(x1, y1);
+      add({ minX: a.x, minY: a.y, maxX: c.x, maxY: c.y }, { x: x0, y: y0, w: x1 - x0, h: y1 - y0 });
     };
     ov.addEventListener("pointerup", up);
     ov.addEventListener("pointercancel", () => {
@@ -21914,20 +21919,109 @@
     return parts.filter(Boolean).join("\n").slice(0, 4000);
   }
 
-  function aiSetQuote(q) {
-    aiQuote = q;
+  // Ausschnitte als kleine nummerierte Vorschaubilder ueber dem Eingabefeld, jedes mit x
+  function aiRenderQuotes() {
     if (!aiQuoteEl) return;
-    aiQuoteEl.classList.toggle("hidden", !q);
-    if (!q) return;
-    if (aiQuoteImg) aiQuoteImg.src = q.image || "";
-    if (aiQuoteTextEl) aiQuoteTextEl.textContent = q.text || "(Bild der markierten Stelle)";
+    aiQuoteEl.classList.toggle("hidden", !aiQuotes.length);
+    const list = document.getElementById("ai-quote-list");
+    if (!list) return;
+    list.innerHTML = "";
+    aiQuotes.forEach((q, i) => {
+      const it = document.createElement("div");
+      it.className = "ai-quote-item";
+      it.title = q.text || "Markierte Stelle " + (i + 1);
+      const img = document.createElement("img");
+      img.alt = "";
+      img.src = q.image || "";
+      const n = document.createElement("span");
+      n.className = "ai-quote-n";
+      n.textContent = String(i + 1);
+      const x = document.createElement("button");
+      x.type = "button";
+      x.className = "ai-quote-x";
+      x.title = "Entfernen";
+      x.innerHTML = '<span class="material-symbols-rounded">close</span>';
+      x.addEventListener("click", (e) => {
+        e.stopPropagation();
+        aiQuotes.splice(i, 1);
+        aiRenderQuotes();
+      });
+      it.append(img, n, x);
+      list.appendChild(it);
+    });
+    const info = document.getElementById("ai-quote-info");
+    if (info) info.textContent = aiQuotes.length === 1 ? "1 Stelle" : aiQuotes.length + " Stellen";
+    list.scrollLeft = list.scrollWidth;
   }
-  document.getElementById("ai-quote-drop")?.addEventListener("click", () => aiSetQuote(null));
+  const AI_MAX_QUOTES = 8;
+  function aiAddQuote(q) {
+    if (!q || !q.image) return;
+    if (aiQuotes.length >= AI_MAX_QUOTES) return showToast("Höchstens " + AI_MAX_QUOTES + " Stellen auf einmal");
+    aiQuotes.push(q);
+    aiRenderQuotes();
+  }
+  function aiClearQuotes() {
+    aiQuotes = [];
+    aiRenderQuotes();
+  }
+  // mehrere Stellen fuer die KI in ein Bild: untereinander, jede mit ihrer Nummer
+  function aiLoadImg(src) {
+    return new Promise((res) => {
+      const im = new Image();
+      im.onload = () => res(im);
+      im.onerror = () => res(null);
+      im.src = src;
+    });
+  }
+  async function aiQuotesImage(list) {
+    if (list.length === 1) return list[0].image;
+    const imgs = (await Promise.all(list.map((q) => aiLoadImg(q.image)))).map((im, i) => ({ im, n: i + 1 })).filter((x) => x.im);
+    if (!imgs.length) return list[0].image;
+    const W = Math.min(1400, Math.max(...imgs.map((x) => x.im.naturalWidth)));
+    const LABEL = 44;
+    const GAP = 18;
+    const sized = imgs.map((x) => {
+      const k = Math.min(1, W / x.im.naturalWidth);
+      return { ...x, w: Math.round(x.im.naturalWidth * k), h: Math.round(x.im.naturalHeight * k) };
+    });
+    let H = sized.reduce((a, x) => a + LABEL + x.h + GAP, 0);
+    const k2 = Math.min(1, 4000 / H);
+    const c = document.createElement("canvas");
+    c.width = Math.round(W * k2);
+    c.height = Math.round(H * k2);
+    const g = c.getContext("2d");
+    g.scale(k2, k2);
+    g.fillStyle = "#fff";
+    g.fillRect(0, 0, W, H);
+    let y = 0;
+    for (const x of sized) {
+      g.fillStyle = "#e91e63";
+      g.font = "bold 30px sans-serif";
+      g.textBaseline = "middle";
+      g.fillText("Stelle " + x.n, 8, y + LABEL / 2);
+      y += LABEL;
+      g.drawImage(x.im, 0, y, x.w, x.h);
+      g.strokeStyle = "#e91e63";
+      g.lineWidth = 3;
+      g.strokeRect(1.5, y + 1.5, x.w - 3, x.h - 3);
+      y += x.h + GAP;
+    }
+    return c.toDataURL("image/jpeg", 0.85);
+  }
+  document.getElementById("ai-quote-add")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    aiPickArea();
+  });
+  document.getElementById("ai-quote-drop")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    aiClearQuotes();
+  });
   document.getElementById("ai-close")?.addEventListener("click", aiClose);
   document.getElementById("ai-clear")?.addEventListener("click", () => {
     aiTurns = [];
+    aiLastWorld = null;
     if (aiLogEl) aiLogEl.innerHTML = "";
-    aiSetQuote(null);
+    aiClearQuotes();
   });
 
   // ---- Mathe im KI-Chat: $...$ / $$...$$ / \(...\) / \[...\] werden mit KaTeX gesetzt ----
@@ -22108,7 +22202,7 @@
   // Antwort aufs Blatt: Textfeld an der markierten Stelle, sonst in der Bildschirmmitte
   function aiTextToBoard(text) {
     if (viewOnly || myRole === "view") return showToast("Nur ansehen: hier kann man nichts ändern");
-    const b = aiQuote && aiQuote.world;
+    const b = aiLastWorld;
     const size = Math.max(14, Math.round(textSize || 22));
     const x = b ? b.minX : screenToWorld(window.innerWidth / 2 - 160, window.innerHeight / 2).x;
     const y = b ? b.maxY + size : screenToWorld(0, window.innerHeight / 2).y;
@@ -22143,14 +22237,33 @@
     if (aiSendBtn) aiSendBtn.disabled = true;
     if (aiInput && question == null) aiInput.value = "";
     aiAutoGrow();
-    aiAddMsg("me", q);
+    // markierte Stellen gehen mit dieser Nachricht mit (alle in einem Bild, nummeriert) und
+    // bleiben danach als kleine Bilder in der eigenen Nachricht stehen
+    const quotes = aiQuotes.slice();
+    const meEl = aiAddMsg("me", q);
+    if (quotes.length && meEl) {
+      const strip = document.createElement("div");
+      strip.className = "ai-msg-quotes";
+      quotes.forEach((x, i) => {
+        const im = document.createElement("img");
+        im.src = x.image;
+        im.alt = "Stelle " + (i + 1);
+        strip.appendChild(im);
+      });
+      meEl.insertBefore(strip, meEl.firstChild);
+    }
     const turn = { role: "user", text: q };
-    // Zitat nur beim ersten Mal mitschicken (es bleibt im Verlauf stehen)
-    const quoteTurn = !!(aiQuote && !aiTurns.length);
+    const quoteTurn = quotes.length > 0;
     if (quoteTurn) {
-      turn.image = aiQuote.image || undefined;
-      if (aiQuote.text) turn.text = "Markierte Stelle (erkannter Text):\n" + aiQuote.text + "\n\nFrage: " + q;
-      else turn.text = "Das Bild zeigt die markierte Stelle.\n\nFrage: " + q;
+      aiClearQuotes();
+      aiLastWorld = quotes[quotes.length - 1].world || null;
+      turn.image = (await aiQuotesImage(quotes).catch(() => quotes[0].image)) || undefined;
+      const known = quotes.map((x, i) => (x.text ? (quotes.length > 1 ? "Stelle " + (i + 1) + ":\n" : "") + x.text : "")).filter(Boolean);
+      const head =
+        quotes.length > 1
+          ? "Das Bild zeigt " + quotes.length + " markierte Stellen, nummeriert (Stelle 1 bis " + quotes.length + ")."
+          : "Das Bild zeigt die markierte Stelle.";
+      turn.text = head + (known.length ? "\n\nErkannter Text:\n" + known.join("\n\n") : "") + "\n\nFrage: " + q;
     }
     aiTurns.push(turn);
     const wait = document.createElement("div");
@@ -22237,9 +22350,8 @@
     const b = unionBBox(strokes.map((s) => s.bbox || strokeWorldBBox(s)));
     if (!b || !Number.isFinite(b.minX)) return false;
     const image = captureWorldRect(b);
-    aiSetQuote({ image, text: aiKnownText(strokes, b), world: b });
-    aiTurns = [];
-    if (aiLogEl) aiLogEl.innerHTML = "";
+    // kommt zu den schon gesammelten Stellen dazu (Chat bleibt stehen)
+    aiAddQuote({ image, text: aiKnownText(strokes, b), world: b });
     aiOpen();
     return true;
   }
