@@ -22117,7 +22117,9 @@
     if (!aiModelBtn || !aiModelSel) return;
     const opt = aiModelSel.selectedOptions && aiModelSel.selectedOptions[0];
     const info = aiModelInfo(opt ? opt.value : "", opt ? opt.textContent : "Gemini");
-    aiModelBtn.querySelector(".ai-mb-name").textContent = info.name || "Modell";
+    // im Knopf kurz (Familie zeigt schon das Icon): "Opus 5.5", "Gemini 3.5 Flash" -> "3.5 Flash"
+    const short = (info.name || "Modell").replace(/^Claude\s+/i, "").replace(/^Gemini\s+(?=\d)/i, "");
+    aiModelBtn.querySelector(".ai-mb-name").textContent = short || info.name || "Modell";
     aiModelBtn.querySelector(".ai-mb-ico").textContent = info.icon;
     aiModelBtn.dataset.fam = info.fam;
     aiModelBtn.title = "KI-Modell: " + info.name + " (" + info.speed + ") – tippen zum Wechseln";

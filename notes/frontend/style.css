@@ -7165,7 +7165,7 @@ html[data-theme="dark"] .ai-panel {
 @container aip (max-width: 440px) {
   .ai-head { padding-left: 10px; padding-right: 4px; gap: 0; }
   .ai-head strong { display: none; }
-  .ai-head-ico { width: 32px; height: 32px; flex-basis: 32px; border-radius: 10px; font-size: 18px; margin-right: 6px; }
+  .ai-head-ico { display: none; }
   .ai-model-btn { max-width: none; }
   .ai-panel .hw-panel-btn { width: 36px; height: 36px; border-radius: 18px; }
   .ai-panel .hw-panel-btn .material-symbols-rounded { font-size: 21px; }
