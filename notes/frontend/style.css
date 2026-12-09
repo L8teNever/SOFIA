@@ -7182,3 +7182,4 @@ html[data-theme="dark"] .ai-panel {
   .ai-head-ico { display: none; }
   .ai-mb-ico { display: none; }
 }
+.ai-empty-orb, .ai-card { flex-shrink: 0; }
