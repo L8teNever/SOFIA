@@ -3519,7 +3519,12 @@
       if (l < swatchCustomEl.scrollLeft || l + found.offsetWidth > swatchCustomEl.scrollLeft + swatchCustomEl.clientWidth) {
         swatchCustomEl.scrollLeft = l - swatchCustomEl.clientWidth / 2;
       }
+      const t = found.offsetTop - swatchCustomEl.offsetTop;
+      if (t < swatchCustomEl.scrollTop || t + found.offsetHeight > swatchCustomEl.scrollTop + swatchCustomEl.clientHeight) {
+        swatchCustomEl.scrollTop = t - swatchCustomEl.clientHeight / 2;
+      }
     }
+    swatchFades();
     syncTextColorFlag();
   }
   function makeSwatch(color, group, index) {
@@ -3572,6 +3577,18 @@
     });
     return b;
   }
+  // Verlauf am Rand der eigenen Farben nur dort, wo noch mehr Farben kommen
+  function swatchFades() {
+    const el = swatchCustomEl;
+    if (!el) return;
+    const vert = el.scrollHeight > el.clientHeight + 1;
+    const pos = vert ? el.scrollTop : el.scrollLeft;
+    const max = vert ? el.scrollHeight - el.clientHeight : el.scrollWidth - el.clientWidth;
+    el.classList.toggle("fade-start", max > 1 && pos > 1);
+    el.classList.toggle("fade-end", max > 1 && pos < max - 1);
+  }
+  swatchCustomEl?.addEventListener("scroll", swatchFades, { passive: true });
+  window.addEventListener("resize", () => requestAnimationFrame(swatchFades));
   function renderSwatches() {
     if (!swatchBaseEl || !swatchCustomEl) return;
     swatchBaseEl.textContent = "";
@@ -3580,6 +3597,7 @@
     palette.custom.forEach((c, i) => swatchCustomEl.appendChild(makeSwatch(c, "custom", i)));
     swatchCustomEl.classList.toggle("empty", palette.custom.length === 0);
     markActiveSwatch();
+    requestAnimationFrame(swatchFades);
   }
 
   // eigene Farben mit dem Finger/Stift seitlich durchschieben (die Leiste selbst

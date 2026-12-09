@@ -7183,3 +7183,133 @@ html[data-theme="dark"] .ai-panel {
   .ai-mb-ico { display: none; }
 }
 .ai-empty-orb, .ai-card { flex-shrink: 0; }
+
+/* ==== Leisten-Feinschliff: Kopfleiste + Werkzeug-/Farbleiste (ruhig, klar, einheitlich) ====
+   Regeln: genau EIN gefuelltes Element pro Leiste (der aktuelle Modus bzw. das Werkzeug);
+   eingeschaltete Extras (Lineal, Auto-Weiter, Zoom-Fenster, Formen) sind nur hellblau hinterlegt. */
+:root {
+  --tb-icon: #444746;
+  --tb-hover: rgba(31, 31, 31, 0.07);
+  --tb-seg: rgba(31, 31, 31, 0.06);
+  --tb-line: rgba(31, 31, 31, 0.1);
+  --tb-on-bg: #0b57d0;
+  --tb-on-fg: #ffffff;
+  --tb-tonal-bg: #d3e3fd;
+  --tb-tonal-fg: #0842a0;
+  --tb-pill: #ffffff;
+  --tb-ring-gap: #ffffff;
+}
+html[data-theme="dark"] {
+  --tb-icon: #d4cfdb;
+  --tb-hover: rgba(255, 255, 255, 0.08);
+  --tb-seg: rgba(255, 255, 255, 0.08);
+  --tb-line: rgba(255, 255, 255, 0.12);
+  --tb-on-bg: #a8c7fa;
+  --tb-on-fg: #062e6f;
+  --tb-tonal-bg: #243044;
+  --tb-tonal-fg: #d3e3fd;
+  --tb-pill: #4a4655;
+  --tb-ring-gap: #26232e;
+}
+
+/* -- Kopfleiste -- */
+#top-filename-bar .icon-btn,
+#undo-redo-dock .icon-btn,
+.top-side-bar .icon-btn,
+.top-menu-bar .icon-btn {
+  width: 38px; height: 38px; border-radius: 19px;
+  color: var(--tb-icon);
+  transition: background-color 0.15s, color 0.15s, border-radius 0.2s cubic-bezier(0.2, 0, 0, 1);
+}
+#top-filename-bar .icon-btn .material-symbols-rounded,
+#undo-redo-dock .icon-btn .material-symbols-rounded { font-size: 22px; }
+#top-filename-bar .icon-btn:hover,
+#undo-redo-dock .icon-btn:hover:not(:disabled) { background: var(--tb-hover); }
+#top-filename-bar .icon-btn:active,
+#undo-redo-dock .icon-btn:active:not(:disabled) { border-radius: 12px; }
+#top-filename-bar .bar-divider,
+#undo-redo-dock .bar-divider { width: 1px; height: 20px; margin: 0 3px; background: var(--tb-line); }
+#top-filename-bar.tb-vertical .bar-divider { width: 20px; height: 1px; margin: 3px 0; }
+
+/* Modus = Segment-Schalter; nur hier gibt es die gefuellte Farbe */
+#top-filename-bar .mode-switch { background: var(--tb-seg); padding: 2px; border-radius: 20px; gap: 2px; }
+#top-filename-bar .mode-switch .mode-btn { width: 34px; height: 34px; border-radius: 17px; }
+#top-filename-bar .mode-switch .mode-btn .material-symbols-rounded { font-size: 21px; }
+#top-filename-bar .mode-switch .mode-btn.active {
+  background: var(--tb-on-bg); color: var(--tb-on-fg);
+  box-shadow: 0 1px 3px rgba(11, 87, 208, 0.3);
+}
+#top-filename-bar .mode-switch .mode-btn.active .material-symbols-rounded { color: var(--tb-on-fg); font-variation-settings: 'FILL' 1; }
+
+/* An/Aus-Extras: hellblau statt voll blau */
+#top-filename-bar #btn-ruler.active,
+#top-filename-bar #btn-objects.active,
+#top-filename-bar #btn-zoom-window.active,
+#top-filename-bar #btn-auto-advance.active,
+#top-filename-bar #btn-ai.active,
+#top-filename-bar #btn-calc.active,
+#top-filename-bar #btn-hw-panel.active,
+#undo-redo-dock #btn-view-only.active {
+  background: var(--tb-tonal-bg); color: var(--tb-tonal-fg); box-shadow: none;
+}
+#top-filename-bar #btn-ruler.active .material-symbols-rounded,
+#top-filename-bar #btn-objects.active .material-symbols-rounded,
+#top-filename-bar #btn-zoom-window.active .material-symbols-rounded,
+#top-filename-bar #btn-auto-advance.active .material-symbols-rounded,
+#undo-redo-dock #btn-view-only.active .material-symbols-rounded { color: var(--tb-tonal-fg); font-variation-settings: 'FILL' 1; }
+
+/* -- Werkzeug-/Farbleiste -- */
+#toolbar { gap: 6px; padding: 6px; }
+#toolbar .tools-container { background: transparent; gap: 6px; }
+#toolbar .tbar-seg { background: var(--tb-seg); padding: 2px; gap: 2px; border-radius: 20px; }
+#toolbar .tbar-seg .tool-btn { width: 34px; height: 34px; border-radius: 17px; color: var(--tb-icon); }
+#toolbar .tbar-seg .tool-btn .material-symbols-rounded { font-size: 21px; color: inherit; }
+#toolbar .tbar-seg .tool-btn:hover:not(.active) { background: var(--tb-hover); }
+#toolbar .tbar-seg .tool-btn.active {
+  background: var(--tb-pill); color: var(--accent);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.16);
+}
+#toolbar .tbar-seg .tool-btn.active .material-symbols-rounded { color: var(--accent); font-variation-settings: 'FILL' 1; }
+html[data-theme="dark"] #toolbar .tbar-seg .tool-btn.active,
+html[data-theme="dark"] #toolbar .tbar-seg .tool-btn.active .material-symbols-rounded { color: #d3e3fd; }
+#toolbar .tbar-round { width: 38px; height: 38px; border-radius: 19px; color: var(--tb-icon); }
+#toolbar .dock-divider { background: var(--tb-line); height: 22px; }
+#toolbar.dock-left .dock-divider, #toolbar.dock-right .dock-divider,
+#toolbar.free-drag.orient-vertical .dock-divider, #toolbar.zoom-inner.orient-vertical .dock-divider { width: 22px; height: 1px; }
+
+/* Farben: gleich gross, klarer Auswahlring (ohne Vergroessern - nichts wird abgeschnitten) */
+#toolbar #swatches-container, #toolbar .swatch-group { gap: 8px; }
+#toolbar #swatches-container { padding: 2px; }
+#toolbar .swatch {
+  width: 26px; height: 26px; border: 0; transform: none;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.14);
+  transition: box-shadow 0.15s;
+}
+html[data-theme="dark"] #toolbar .swatch { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.2); }
+#toolbar .swatch.active,
+html[data-theme="dark"] #toolbar .swatch.active {
+  transform: none;
+  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.14), 0 0 0 2px var(--tb-ring-gap), 0 0 0 4px var(--accent);
+}
+#toolbar .custom-color { width: 26px; height: 26px; }
+#toolbar .custom-color .material-symbols-rounded { font-size: 16px; font-weight: 700; }
+
+/* eigene Farben: Platz nach Bildschirmhoehe, Verlauf am Rand nur wenn dort wirklich mehr kommt */
+#toolbar .swatch-scroll { padding: 5px; -webkit-mask-image: none; mask-image: none; }
+#toolbar .swatch-scroll::before { background: var(--tb-line); }
+#toolbar.dock-left .swatch-scroll,
+#toolbar.dock-right .swatch-scroll,
+#toolbar.free-drag.orient-vertical .swatch-scroll,
+#toolbar.zoom-inner.orient-vertical .swatch-scroll {
+  max-height: clamp(70px, calc(100vh - 440px), 280px);
+  margin: 0 -5px; -webkit-mask-image: none; mask-image: none;
+}
+#toolbar .swatch-scroll.fade-start { -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 14px); mask-image: linear-gradient(90deg, transparent 0, #000 14px); }
+#toolbar .swatch-scroll.fade-end { -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 14px), transparent 100%); mask-image: linear-gradient(90deg, #000 calc(100% - 14px), transparent 100%); }
+#toolbar .swatch-scroll.fade-start.fade-end { -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 14px, #000 calc(100% - 14px), transparent 100%); mask-image: linear-gradient(90deg, transparent 0, #000 14px, #000 calc(100% - 14px), transparent 100%); }
+#toolbar.dock-left .swatch-scroll.fade-start, #toolbar.dock-right .swatch-scroll.fade-start,
+#toolbar.free-drag.orient-vertical .swatch-scroll.fade-start, #toolbar.zoom-inner.orient-vertical .swatch-scroll.fade-start { -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 14px); mask-image: linear-gradient(180deg, transparent 0, #000 14px); }
+#toolbar.dock-left .swatch-scroll.fade-end, #toolbar.dock-right .swatch-scroll.fade-end,
+#toolbar.free-drag.orient-vertical .swatch-scroll.fade-end, #toolbar.zoom-inner.orient-vertical .swatch-scroll.fade-end { -webkit-mask-image: linear-gradient(180deg, #000 calc(100% - 14px), transparent 100%); mask-image: linear-gradient(180deg, #000 calc(100% - 14px), transparent 100%); }
+#toolbar.dock-left .swatch-scroll.fade-start.fade-end, #toolbar.dock-right .swatch-scroll.fade-start.fade-end,
+#toolbar.free-drag.orient-vertical .swatch-scroll.fade-start.fade-end, #toolbar.zoom-inner.orient-vertical .swatch-scroll.fade-start.fade-end { -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 14px, #000 calc(100% - 14px), transparent 100%); mask-image: linear-gradient(180deg, transparent 0, #000 14px, #000 calc(100% - 14px), transparent 100%); }
