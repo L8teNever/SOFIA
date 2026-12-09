@@ -22716,6 +22716,100 @@
   function aiHasSheet() {
     return !!(currentBoardId && (notebook || boardEditId || boardStrokes.size));
   }
+  // ---- Andere Seiten des Hefts fuer die KI ----
+  // "schau dir Seite 12 an", "Seiten 3-4", "S. 5", "vorherige/naechste/erste/letzte Seite" -> Indizes (0-basiert)
+  function aiPageRefs(q) {
+    if (!notebook || boardEditId || !window.sofiaCurrentPage) return [];
+    const n = notebook.pages.length;
+    const cur = window.sofiaCurrentPage();
+    const out = [];
+    const add = (k) => {
+      if (Number.isFinite(k) && k >= 0 && k < n && k !== cur && !out.includes(k)) out.push(k);
+    };
+    const t = String(q || "").toLowerCase();
+    const re = /\b(?:seiten?|s\.)\s*(\d{1,4})((?:\s*(?:-|–|bis|und|u\.|,|&|\+)\s*\d{1,4})*)/g;
+    let m;
+    while ((m = re.exec(t))) {
+      const a = parseInt(m[1], 10);
+      add(a - 1);
+      const tail = m[2] || "";
+      const range = /^\s*(?:-|–|bis)\s*(\d{1,4})/.exec(tail);
+      if (range) {
+        const b = parseInt(range[1], 10);
+        for (let k = a + 1; k <= Math.min(b, a + 3); k++) add(k - 1);
+      }
+      for (const x of tail.matchAll(/\d{1,4}/g)) add(parseInt(x[0], 10) - 1);
+    }
+    if (/\b(vorherige|vorige|letzten?|davor)\s+seite|seite\s+davor|vorherigen seite|vorigen seite/.test(t)) add(cur - 1);
+    if (/\b(n(ä|ae)chste|folgende)n?\s+seite|seite\s+danach/.test(t)) add(cur + 1);
+    if (/\berste[n]?\s+seite/.test(t)) add(0);
+    if (/\bletzte[n]?\s+seite\s+(im|vom|des)\s+heft/.test(t)) add(n - 1);
+    return out.slice(0, 2);
+  }
+  // bis zu 2 Seiten nebeneinander in ein Bild (IDA nimmt nur ein Bild), jede mit "Seite N" beschriftet;
+  // dazu der gedruckte Text der Seiten (falls erkannt) - Claude verkleinert grosse Bilder stark
+  async function aiPagesTurn(list) {
+    const items = [];
+    for (const i of list.slice(0, 2)) {
+      const cv = window.sofiaPageImage ? await window.sofiaPageImage(i, 1000).catch(() => null) : null;
+      if (cv && cv.width) items.push({ i, cv });
+    }
+    if (!items.length) return null;
+    const H = 1400;
+    const lab = 56;
+    const gap = 24;
+    const ws = items.map((x) => Math.round((x.cv.width * H) / x.cv.height));
+    const out = document.createElement("canvas");
+    out.width = ws.reduce((a, b) => a + b, 0) + gap * (items.length - 1);
+    out.height = H + lab;
+    const c = out.getContext("2d");
+    c.fillStyle = "#e9eef6";
+    c.fillRect(0, 0, out.width, out.height);
+    let x = 0;
+    items.forEach((it, k) => {
+      c.fillStyle = "#0b57d0";
+      c.font = "600 34px sans-serif";
+      c.textBaseline = "middle";
+      c.fillText("Seite " + (it.i + 1), x + 12, lab / 2);
+      c.drawImage(it.cv, x, lab, ws[k], H);
+      it.cv.width = it.cv.height = 0;
+      x += ws[k] + gap;
+    });
+    const image = out.toDataURL("image/jpeg", 0.85);
+    out.width = out.height = 0;
+    // gedruckter Text je Seite (Arbeitsblaetter/PDF)
+    const rects = pageRects(notebook);
+    const texts = [];
+    for (const it of items) {
+      const r = rects[it.i];
+      if (!r || !r.page || !r.page.mediaId) continue;
+      await Promise.race([loadMediaText(r.page.mediaId).catch(() => null), new Promise((res) => setTimeout(res, 5000))]);
+      const got = textLinesIn(r.x, r.y, r.x + r.w, r.y + r.h);
+      const lines = (got && got.lines) || [];
+      const txt = lines
+        .slice()
+        .sort((a, b) => a.y0 - b.y0 || a.x0 - b.x0)
+        .map((l) => l.words.map((w) => w.t).filter(Boolean).join(" "))
+        .filter(Boolean)
+        .join("\n")
+        .slice(0, 2000);
+      if (txt) texts.push("Gedruckter Text auf Seite " + (it.i + 1) + " (automatisch erkannt):\n" + txt);
+    }
+    const nums = items.map((x) => x.i + 1);
+    const label = (nums.length > 1 ? "Seiten " : "Seite ") + nums.join(" und ");
+    return {
+      nums,
+      label,
+      image,
+      text:
+        "[Hier " +
+        (nums.length > 1 ? "sind die " : "ist die ") +
+        label +
+        " aus dem Heft als Bild (beschriftet). Nur zum Ansehen - 'fills'/'neu' gelten weiter nur fuer die offene Seite.]" +
+        (texts.length ? "\n\n" + texts.join("\n\n") : ""),
+    };
+  }
+
   async function aiSend(question) {
     const q = String(question == null ? (aiInput ? aiInput.value : "") : question).trim();
     if (!q || aiBusy) return;
@@ -22776,24 +22870,63 @@
       }
       const ctxText = aiContextText(pack);
       send[send.length - 1] = Object.assign({}, turn, { text: ctxText + "\n\n" + turn.text + info }, pack ? { image: pack.image } : {});
-      const r = await fetch("/api/ai/ask", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ turns: send, mode: "chat", model: aiChosenModel() }),
-      });
-      const d = await r.json().catch(() => null);
+      // andere Seiten: nennt er sie ("schau dir Seite 12 an"), gleich mitschicken; sonst kann die KI
+      // sie selbst mit {"seiten": [..]} anfordern (hoechstens 2 Runden)
+      const seen = new Set();
+      const hasBook = !!(notebook && !boardEditId && window.sofiaPageImage);
+      const addPages = async (list) => {
+        const fresh = list.filter((k) => !seen.has(k)).slice(0, 2);
+        if (!fresh.length) return false;
+        wait.set("schaut sich " + (fresh.length > 1 ? "Seite " + fresh.map((k) => k + 1).join(" und ") : "Seite " + (fresh[0] + 1)) + " an…");
+        const pt = await aiPagesTurn(fresh).catch(() => null);
+        wait.set("denkt nach…");
+        if (!pt) return false;
+        pt.nums.forEach((nn) => seen.add(nn - 1));
+        send.push({ role: "model", text: JSON.stringify({ antwort: "", seiten: pt.nums }) });
+        send.push({ role: "user", text: pt.text, image: pt.image });
+        return true;
+      };
+      const asked = hasBook ? aiPageRefs(q) : [];
+      if (asked.length) await addPages(asked);
+      let d = null;
+      let got = null;
+      for (let round = 0; round < 3; round++) {
+        const r = await fetch("/api/ai/ask", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ turns: send, mode: "chat", model: aiChosenModel() }),
+        });
+        d = await r.json().catch(() => null);
+        if (!d || !d.ok) break;
+        got = aiParseJson(d.text);
+        const want =
+          got && Array.isArray(got.seiten)
+            ? got.seiten.map((x) => parseInt(x, 10) - 1).filter((k) => Number.isFinite(k) && k >= 0 && notebook && k < notebook.pages.length)
+            : [];
+        const cur = window.sofiaCurrentPage ? window.sofiaCurrentPage() : -1;
+        const need = want.filter((k) => k !== cur && !seen.has(k));
+        if (round >= 2 || !hasBook || !need.length) break;
+        // Antwort mit Seitenwunsch: Seiten holen und nochmal fragen
+        if (!(await addPages(need))) break;
+      }
       wait.remove();
       if (!d || !d.ok) {
         aiAddMsg("err", aiErrText(d));
         aiTurns.pop();
         return;
       }
-      const got = aiParseJson(d.text);
+      if (seen.size) {
+        // im Verlauf nur als Notiz (ohne Bild), damit die KI spaeter weiss, was sie schon gesehen hat
+        const nums = [...seen].map((k) => k + 1).sort((a, b) => a - b);
+        turn.text += "\n\n(Dazu angesehen: " + (nums.length > 1 ? "Seiten " : "Seite ") + nums.join(", ") + ")";
+      }
       const answer = got && typeof got.antwort === "string" ? got.antwort.trim() : got ? "" : String(d.text || "").trim();
       const wants = got && ((Array.isArray(got.fills) && got.fills.length) || (Array.isArray(got.neu) && got.neu.length));
       const lines = pack && wants ? aiShowFills(got.fills, pack, got.neu) : null;
       let shown = answer;
       if (lines) shown = (answer ? answer + "\n\n" : "") + aiFillSummary(lines);
+      if (!shown && got && Array.isArray(got.seiten) && got.seiten.length)
+        shown = "Ich bräuchte dafür noch Seite " + got.seiten.join(", ") + " – die konnte ich gerade nicht laden.";
       if (!shown) shown = String(d.text || "").trim() || "(keine Antwort)";
       aiTurns.push({ role: "model", text: shown });
       const acts = lines ? aiFillActs() : [];
@@ -29286,6 +29419,33 @@
         if (thumbCache.size > 400) thumbCache.delete(thumbCache.keys().next().value);
       }
     }
+    // Seite i als Bild fuer die KI (immer hell, auch ausserhalb des Bildschirms).
+    // Wartet kurz auf PDF-Seite und Bilder, sonst ginge eine leere Seite raus.
+    window.sofiaPageImage = async (i, w = 1000) => {
+      if (!notebook) return null;
+      const rects = pageRects(notebook);
+      const r = rects[i];
+      if (!r) return null;
+      const need = [];
+      if (r.page.mediaId) need.push(r.page.mediaId);
+      const buckets = bucketStrokes(rects);
+      for (const st of buckets[i].list) if (st.tool === "image" && st.extra && st.extra.mediaId) need.push(st.extra.mediaId);
+      const t0 = performance.now();
+      for (const id of need) ensureMedia(id);
+      while (need.some((id) => !mediaReady(id)) && performance.now() - t0 < 6000) await new Promise((res) => setTimeout(res, 120));
+      const cv = document.createElement("canvas");
+      const keepB = thumbBuckets;
+      const keepD = darkMode;
+      try {
+        thumbBuckets = buckets;
+        darkMode = false;
+        renderThumb(cv, r, i, { cache: false, w });
+      } finally {
+        thumbBuckets = keepB;
+        darkMode = keepD;
+      }
+      return cv;
+    };
     // Vorschau aus dem Speicher zeigen, falls noch gueltig
     function showCachedThumb(cv, r, i) {
       const hit = thumbCache.get(thumbKey(r, i));

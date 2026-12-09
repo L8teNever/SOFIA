@@ -229,7 +229,11 @@ CHAT_SYSTEM = (
     "- 'antwort': Deutsch, locker per Du, kurz, ohne Floskeln, kein Markdown mit # oder **. Rechnungen mit kurzem Rechenweg.\n"
     "- Mathe in 'antwort' als LaTeX: im Satz $...$, eigene Formelzeilen $$...$$ (Backslashes im JSON verdoppeln). Der Chat zeigt das als echte Formel an.\n"
     "- Mathe in 'fills'/'neu' ohne LaTeX, mit normalen Zeichen: x², ½, √(2), ·.\n"
-    "- Bist du dir nicht sicher, sag das statt zu raten."
+    "- Bist du dir nicht sicher, sag das statt zu raten.\n"
+    "- Andere Seiten des Hefts: Im [Kontext] steht, welche Seite offen ist und wie viele es gibt. Brauchst du eine andere Seite, "
+    "um gut zu antworten (er spricht z. B. von Seite 12, der Aufgabe von vorhin oder einer Seite davor), antworte NUR mit "
+    "{\"antwort\": \"\", \"seiten\": [12]} (Seitennummern ab 1, hoechstens 2). Du bekommst sie dann als Bild und antwortest danach normal. "
+    "'fills'/'neu' gelten immer nur fuer die offene Seite."
 )
 
 
@@ -267,7 +271,10 @@ CHAT_SYSTEM_IDA = (
     "- 'antwort': Deutsch, locker per Du, kurz, ohne Floskeln, kein Markdown mit # oder **. Rechnungen mit kurzem Rechenweg.\n"
     "- Mathe in 'antwort' als LaTeX: im Satz $...$, eigene Formelzeilen $$...$$ (Backslashes im JSON verdoppeln).\n"
     "- Mathe in 'fills' ohne LaTeX, mit normalen Zeichen: x², ½, √(2), ·.\n"
-    "- Bist du dir nicht sicher, sag das statt zu raten."
+    "- Bist du dir nicht sicher, sag das statt zu raten.\n"
+    "- Andere Seiten des Hefts: Im [Kontext] steht, welche Seite offen ist und wie viele es gibt. Brauchst du eine andere Seite "
+    "(er spricht z. B. von Seite 12 oder einer Aufgabe von vorher), antworte NUR mit {\"antwort\": \"\", \"seiten\": [12]} "
+    "(Seitennummern ab 1, hoechstens 2). Du bekommst sie dann als Bild. 'fills' gelten nur fuer die offene Seite."
 )
 
 
