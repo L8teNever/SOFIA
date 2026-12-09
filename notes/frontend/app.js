@@ -21917,7 +21917,7 @@
     const ov = document.createElement("div");
     ov.className = "ai-area-overlay";
     ov.innerHTML =
-      '<div class="ai-area-hint"><span class="material-symbols-rounded">crop_free</span><span class="ai-area-msg"></span>' +
+      '<div class="ai-area-hint"><span class="material-symbols-rounded">screenshot_region</span><span class="ai-area-msg"></span>' +
       '<button type="button" class="ai-area-finger" title="Auch mit dem Finger aufziehen"><span class="material-symbols-rounded">touch_app</span></button>' +
       '<button type="button" class="ai-area-done">Fertig</button></div><div class="ai-area-box hidden"></div>';
     const box = ov.querySelector(".ai-area-box");
@@ -22065,6 +22065,8 @@
         o.selected = true;
         aiModelSel.appendChild(o);
       }
+      aiSyncModelBtn();
+      if (aiModelMenu && !aiModelMenu.classList.contains("hidden")) aiRenderModelMenu();
     } catch (err) {
       aiModelSel.dataset.filled = "";
     }
@@ -22074,8 +22076,152 @@
       try {
         localStorage.setItem("sofianotes-ai-model", aiModelSel.value || "");
       } catch (err) {}
+      aiSyncModelBtn();
     });
   }
+
+  // ---- Modellwahl als eigenes Menue: oben die empfohlenen, der Rest aufklappbar ----
+  // (Das versteckte <select> bleibt die Datenquelle - aiChosenModel liest weiter daraus.)
+  const aiModelBtn = document.getElementById("ai-model-btn");
+  const aiModelMenu = document.getElementById("ai-model-menu");
+  // nicht fuer Text/Bilder im Heft gedacht: Bildgeneratoren, Robotik, Transkription, Computer-Steuerung ...
+  const AI_MODEL_JUNK = /(computer-use|robotics|transcribe|nano-banana|banana|image|customtools|tts|embedding|omni)/i;
+  const AI_MODEL_PICKS = ["gemini-3.5-flash", "gemini-pro-latest", "ida:claude-opus-5-5", "ida:claude-sonnet-5-5", "ida:claude-haiku-5-5"];
+  function aiModelInfo(id, label) {
+    const raw = String(id || "");
+    const ida = raw.startsWith("ida:");
+    const core = raw.replace(/^ida:/, "").replace(/^agy:/, "");
+    const name = String(label || core).replace(/\s*\(IDA\)\s*$/, "").trim();
+    const fam = /claude/i.test(core) ? "Claude" : /gemini/i.test(core) ? "Gemini" : "KI";
+    let speed = "ausgewogen";
+    let icon = "balance";
+    if (/(flash|haiku|lite)/i.test(core) || /-low$/.test(core)) {
+      speed = /lite/i.test(core) ? "sehr schnell" : "schnell";
+      icon = "bolt";
+    }
+    if (/(pro|opus|xhigh|-high$)/i.test(core)) {
+      speed = "am stärksten";
+      icon = "psychology";
+    }
+    if (/sonnet/i.test(core) && !/-high$/.test(core)) {
+      speed = "ausgewogen";
+      icon = "balance";
+    }
+    const via = ida ? (raw.includes(":agy:") ? "IDA · Antigravity" : "IDA · dein Claude-Abo") : "Gemini · für alle";
+    return { id: raw, name, fam, speed, icon, via, ida };
+  }
+  function aiModelOptions() {
+    return aiModelSel ? Array.from(aiModelSel.querySelectorAll("option")).map((o) => aiModelInfo(o.value, o.textContent)) : [];
+  }
+  function aiSyncModelBtn() {
+    if (!aiModelBtn || !aiModelSel) return;
+    const opt = aiModelSel.selectedOptions && aiModelSel.selectedOptions[0];
+    const info = aiModelInfo(opt ? opt.value : "", opt ? opt.textContent : "Gemini");
+    aiModelBtn.querySelector(".ai-mb-name").textContent = info.name || "Modell";
+    aiModelBtn.querySelector(".ai-mb-ico").textContent = info.icon;
+    aiModelBtn.dataset.fam = info.fam;
+    aiModelBtn.title = "KI-Modell: " + info.name + " (" + info.speed + ") – tippen zum Wechseln";
+  }
+  let aiModelMore = false;
+  function aiRenderModelMenu() {
+    if (!aiModelMenu) return;
+    const all = aiModelOptions();
+    const cur = aiModelSel ? aiModelSel.value : "";
+    aiModelMenu.innerHTML = "";
+    const item = (m) => {
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "ai-mm-item" + (m.id === cur ? " active" : "");
+      b.dataset.fam = m.fam;
+      b.setAttribute("role", "option");
+      b.setAttribute("aria-selected", m.id === cur ? "true" : "false");
+      b.innerHTML =
+        '<span class="material-symbols-rounded ai-mm-ico"></span><span class="ai-mm-text"><span class="ai-mm-name"></span><span class="ai-mm-sub"></span></span><span class="material-symbols-rounded ai-mm-check">check</span>';
+      b.querySelector(".ai-mm-ico").textContent = m.icon;
+      b.querySelector(".ai-mm-name").textContent = m.name;
+      b.querySelector(".ai-mm-sub").textContent = m.speed + " · " + m.via;
+      b.addEventListener("click", (e) => {
+        e.stopPropagation();
+        aiModelSel.value = m.id;
+        aiModelSel.dispatchEvent(new Event("change"));
+        aiCloseModelMenu();
+      });
+      return b;
+    };
+    const head = (t) => {
+      const h = document.createElement("div");
+      h.className = "ai-mm-head";
+      h.textContent = t;
+      return h;
+    };
+    const picks = AI_MODEL_PICKS.map((id) => all.find((m) => m.id === id)).filter(Boolean);
+    // ist das gewaehlte Modell nicht unter den Empfohlenen: oben mit anzeigen
+    const curInfo = all.find((m) => m.id === cur);
+    if (curInfo && !picks.includes(curInfo)) picks.unshift(curInfo);
+    if (!picks.length) picks.push(...all.slice(0, 5));
+    aiModelMenu.appendChild(head("Empfohlen"));
+    for (const m of picks) aiModelMenu.appendChild(item(m));
+    const rest = all.filter((m) => !picks.includes(m) && !AI_MODEL_JUNK.test(m.id) && !(m.ida && /Flash Lite/.test(m.name) && /agy:gemini-2/.test(m.id)));
+    if (rest.length) {
+      const more = document.createElement("button");
+      more.type = "button";
+      more.className = "ai-mm-more";
+      more.innerHTML = '<span class="material-symbols-rounded"></span><span></span>';
+      more.firstChild.textContent = aiModelMore ? "expand_more" : "chevron_right";
+      more.lastChild.textContent = (aiModelMore ? "Weniger anzeigen" : "Weitere Modelle") + " (" + rest.length + ")";
+      more.addEventListener("click", (e) => {
+        e.stopPropagation();
+        aiModelMore = !aiModelMore;
+        aiRenderModelMenu();
+      });
+      aiModelMenu.appendChild(more);
+      if (aiModelMore) {
+        const groups = [
+          ["Gemini", rest.filter((m) => !m.ida)],
+          ["Claude über IDA", rest.filter((m) => m.ida && m.fam === "Claude" && !m.id.includes(":agy:"))],
+          ["Über Antigravity (IDA)", rest.filter((m) => m.ida && m.id.includes(":agy:"))],
+        ];
+        for (const [t, list] of groups) {
+          if (!list.length) continue;
+          aiModelMenu.appendChild(head(t));
+          for (const m of list) aiModelMenu.appendChild(item(m));
+        }
+      }
+    }
+  }
+  function aiOpenModelMenu() {
+    if (!aiModelMenu) return;
+    aiLoadModels();
+    aiRenderModelMenu();
+    const hd = aiModelBtn && aiModelBtn.closest(".ai-head");
+    if (hd) aiModelMenu.style.top = hd.offsetTop + hd.offsetHeight + 2 + "px";
+    aiModelMenu.classList.remove("hidden");
+    aiModelBtn && aiModelBtn.classList.add("open");
+    const act = aiModelMenu.querySelector(".ai-mm-item.active");
+    if (act) act.scrollIntoView({ block: "nearest" });
+  }
+  function aiCloseModelMenu() {
+    if (!aiModelMenu) return;
+    aiModelMenu.classList.add("hidden");
+    aiModelBtn && aiModelBtn.classList.remove("open");
+  }
+  aiModelBtn?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    if (aiModelMenu.classList.contains("hidden")) aiOpenModelMenu();
+    else aiCloseModelMenu();
+  });
+  window.addEventListener(
+    "pointerdown",
+    (e) => {
+      if (!aiModelMenu || aiModelMenu.classList.contains("hidden")) return;
+      if (aiModelMenu.contains(e.target) || (aiModelBtn && aiModelBtn.contains(e.target))) return;
+      aiCloseModelMenu();
+    },
+    true
+  );
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && aiModelMenu && !aiModelMenu.classList.contains("hidden")) aiCloseModelMenu();
+  });
 
   // Bild der Markierung: Ausschnitt vom sichtbaren Blatt (max. 1024 px lange Kante)
   function captureWorldRect(b, maxSide, decorate) {
@@ -22195,7 +22341,7 @@
         .slice(0, 3000);
       if (txt) lines.push("Gedruckter Text auf der sichtbaren Seite (automatisch erkannt, kann Fehler haben):\n" + txt);
     }
-    if (aiQuotes.length) chips.push({ icon: "crop_free", text: aiQuotes.length + (aiQuotes.length === 1 ? " Stelle" : " Stellen") });
+    if (aiQuotes.length) chips.push({ icon: "screenshot_region", text: aiQuotes.length + (aiQuotes.length === 1 ? " Stelle" : " Stellen") });
     return { chips, text: "[Kontext]\n" + lines.join("\n") + "\n[/Kontext]" };
   }
   const aiContextText = (pack) => aiContextInfo(pack).text;
