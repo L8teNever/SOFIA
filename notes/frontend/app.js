@@ -1961,6 +1961,11 @@
   function remoteHere(st) {
     return ((st.extra && st.extra.boardPage) || null) === (boardEditId || null);
   }
+  // Liegt der Strich in der gerade offenen Ebene (Heft oder genau dieses Board)? Heft und jedes
+  // Board haben eigene Koordinaten ab 0 - alles andere ist hier unsichtbar und darf beim Antippen,
+  // Auswaehlen, Radieren und Pruefen nicht mitzaehlen (sonst trifft man z. B. eine Tabelle von
+  // einer anderen oder geloeschten Board-Seite).
+  const inOpenLayer = remoteHere;
   function strokesForBoard(pageId) {
     const list = [];
     for (const st of boardStrokes.values()) {
@@ -7043,6 +7048,10 @@
     requestRedraw();
   }
   function putStroke(stroke) {
+    // Board-Seite gibt es nicht mehr (geloescht, dann Rueckgaengig/Wiederholen eines alten Strichs):
+    // nicht wieder anlegen - er waere unsichtbar und laege als "Geist" in den Daten
+    const bp = stroke && stroke.extra && stroke.extra.boardPage;
+    if (bp && notebook && !notebook.pages.some((p) => p.id === bp)) return;
     stampBoardPage(stroke);
     const copy = cloneStroke(stroke);
     copy.bbox = strokeWorldBBox(copy);
@@ -8346,6 +8355,7 @@
       const b = t.bbox || strokeWorldBBox(t);
       for (const s of boardStrokes.values()) {
         if (set.has(s.id) || s.tool === "image" || s.tool === "table") continue;
+        if (!inOpenLayer(s)) continue;
         const sb = s.bbox || strokeWorldBBox(s);
         if (!sb) continue;
         const cx = (sb.minX + sb.maxX) / 2;
@@ -9133,7 +9143,7 @@
     const list = Array.from(boardStrokes.values());
     for (let i = list.length - 1; i >= 0; i--) {
       const s = list[i];
-      if (s.tool !== "text" || !canEditStroke(s)) continue;
+      if (s.tool !== "text" || !canEditStroke(s) || !inOpenLayer(s)) continue;
       const b = s.bbox || strokeWorldBBox(s);
       const pad = 6 / scale;
       if (b && world.x >= b.minX - pad && world.x <= b.maxX + pad && world.y >= b.minY - pad && world.y <= b.maxY + pad) return s;
@@ -9144,7 +9154,7 @@
     const list = Array.from(boardStrokes.values());
     for (let i = list.length - 1; i >= 0; i--) {
       const s = list[i];
-      if (s.tool === "table" && canEditStroke(s) && cellAt(s, world)) return s;
+      if (s.tool === "table" && canEditStroke(s) && inOpenLayer(s) && cellAt(s, world)) return s;
     }
     return null;
   }
@@ -11661,15 +11671,17 @@
   // Was schon in einem Feld steht (Text oder Tinte): Mittelpunkte aller Eintraege, einmal pro Aenderung
   let formInkCache = { gen: -1, pts: [] };
   function formInkPoints() {
-    if (formInkCache.gen === contentGen) return formInkCache.pts;
+    const layer = boardEditId || "";
+    if (formInkCache.gen === contentGen && formInkCache.layer === layer && formInkCache.ctx === boardStrokes) return formInkCache.pts;
     const pts = [];
     for (const st of boardStrokes.values()) {
       if (st.tool !== "text" && st.tool !== "pen") continue;
       if (st.extra && (st.extra.underline || st.extra.shape)) continue;
+      if (!inOpenLayer(st)) continue;
       const b = st.bbox || strokeWorldBBox(st);
       if (b && Number.isFinite(b.minX)) pts.push({ x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2, st });
     }
-    formInkCache = { gen: contentGen, pts };
+    formInkCache = { gen: contentGen, layer, ctx: boardStrokes, pts };
     return pts;
   }
   function inField(f, x, y, pad) {
@@ -15587,7 +15599,7 @@
     } else {
       // eine Ebene: am naechsten ueberlappenden Teil derselben Gruppe vorbei
       const up = kind === "up";
-      const others = Array.from(boardStrokes.values()).filter((st) => !selSet.has(st.id) && overlaps(st));
+      const others = Array.from(boardStrokes.values()).filter((st) => !selSet.has(st.id) && inOpenLayer(st) && overlaps(st));
       for (const st of up ? sel.slice().reverse() : sel) {
         const g = drawGroup(st);
         const k = key.get(st.id);
@@ -16203,7 +16215,7 @@
     if (!looksLikeStrikeGesture(pts)) return [];
     const mouse = currentStroke && currentStroke.pointerType === "mouse";
     const ink = [];
-    for (const stroke of boardStrokes.values()) if (!isObjectStroke(stroke)) ink.push(stroke);
+    for (const stroke of boardStrokes.values()) if (!isObjectStroke(stroke) && inOpenLayer(stroke) && canEditStroke(stroke)) ink.push(stroke);
     if (mouse) return ink.filter((stroke) => strikeCrossesStroke(pts, stroke));
     // nur Tinte in der Naehe pruefen (schnell auch bei vollen Blaettern)
     const sb = makeBBox(pts);
