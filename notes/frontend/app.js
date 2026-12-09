@@ -21571,6 +21571,8 @@
     document.getElementById("btn-ai")?.classList.add("active");
     aiApplyLayout();
     aiLoadModels();
+    aiRenderContext();
+    aiSyncEmpty();
     // Touch: Tastatur nicht von selbst aufklappen (verdeckt sonst das Blatt)
     if (!(window.matchMedia && matchMedia("(pointer: coarse)").matches)) setTimeout(() => aiInput && aiInput.focus(), 50);
   }
@@ -21958,6 +21960,130 @@
     return parts.filter(Boolean).join("\n").slice(0, 4000);
   }
 
+  // ---- Lade-Anzeige im Chat: Form + Text, den man unterwegs aendern kann ----
+  function aiWait(text) {
+    const el = document.createElement("div");
+    el.className = "ai-typing";
+    const t = document.createElement("span");
+    t.textContent = text;
+    el.appendChild(t);
+    if (aiLogEl) {
+      aiLogEl.appendChild(el);
+      aiLogEl.scrollTop = aiLogEl.scrollHeight;
+    }
+    aiSyncEmpty();
+    return {
+      set: (x) => (t.textContent = x),
+      remove: () => {
+        el.remove();
+        aiSyncEmpty();
+      },
+    };
+  }
+
+  // ---- Kontext: was die KI ueber die Lage weiss. Dasselbe geht an die KI und steht sichtbar
+  // oben in der Leiste - so sieht man, womit sie arbeitet. ----
+  function aiMyName() {
+    const n = (PEOPLE.find((x) => x.id === currentPersonId) || {}).name || "";
+    return String(n).trim();
+  }
+  function aiContextInfo(pack) {
+    const chips = [];
+    const lines = [];
+    const name = aiMyName();
+    const now = new Date();
+    lines.push("Heute: " + now.toLocaleDateString("de-DE", { weekday: "long", day: "numeric", month: "long", year: "numeric" }) + ", " + now.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" }));
+    if (name) lines.push("Schueler: " + name);
+    const title = (currentBoardMeta && currentBoardMeta.title) || "";
+    if (title) {
+      chips.push({ icon: notebook ? "menu_book" : "edit_note", text: title });
+      lines.push((notebook ? "Heft: " : "Blatt: ") + title);
+    }
+    if (notebook && !boardEditId && window.sofiaCurrentPage) {
+      const pi = window.sofiaCurrentPage();
+      const n = notebook.pages.length;
+      chips.push({ icon: "description", text: "Seite " + (pi + 1) + " / " + n });
+      const pg = notebook.pages[pi] || {};
+      lines.push("Offene Seite: " + (pi + 1) + " von " + n + (pg.mediaId ? " (Arbeitsblatt/PDF-Seite)" : " (Heftseite)"));
+    } else if (boardEditId) {
+      chips.push({ icon: "dashboard", text: "Board" });
+      lines.push("Offen: eine freie Board-Seite (unendliche Flaeche)");
+    }
+    if (hwBoard) {
+      const subj = hwBoard.subject || "Aufgabe";
+      chips.push({ icon: "school", text: subj + (hwBoard.due ? " · " + hwDueLabel(hwBoard.due) : "") });
+      lines.push("Hausaufgabe zu diesem Blatt: " + subj + (hwBoard.due ? ", faellig " + hwDueLabel(hwBoard.due) : ""));
+      if (hwBoard.description) lines.push("Aufgabenstellung: " + String(hwBoard.description).slice(0, 1200));
+    }
+    const ocr = pack && pack.ocr ? pack.ocr : [];
+    if (ocr.length) {
+      const txt = ocr
+        .slice()
+        .sort((a, b) => a.y0 - b.y0 || a.x0 - b.x0)
+        .map((l) => l.words.map((w) => w.t).filter(Boolean).join(" "))
+        .filter(Boolean)
+        .join("\n")
+        .slice(0, 3000);
+      if (txt) lines.push("Gedruckter Text auf der sichtbaren Seite (automatisch erkannt, kann Fehler haben):\n" + txt);
+    }
+    if (aiQuotes.length) chips.push({ icon: "crop_free", text: aiQuotes.length + (aiQuotes.length === 1 ? " Stelle" : " Stellen") });
+    return { chips, text: "[Kontext]\n" + lines.join("\n") + "\n[/Kontext]" };
+  }
+  const aiContextText = (pack) => aiContextInfo(pack).text;
+  let aiCtxSig = "";
+  function aiRenderContext() {
+    const el = document.getElementById("ai-ctx");
+    if (!el) return;
+    const { chips } = aiContextInfo(null);
+    const sig = JSON.stringify(chips);
+    if (sig === aiCtxSig) return;
+    aiCtxSig = sig;
+    el.innerHTML = "";
+    el.classList.toggle("hidden", !chips.length);
+    for (const c of chips) {
+      const b = document.createElement("span");
+      b.className = "ai-ctx-chip";
+      const i = document.createElement("span");
+      i.className = "material-symbols-rounded";
+      i.textContent = c.icon;
+      const t = document.createElement("span");
+      t.className = "ai-ctx-t";
+      t.textContent = c.text;
+      b.append(i, t);
+      el.appendChild(b);
+    }
+  }
+  setInterval(() => {
+    if (aiIsOpen()) aiRenderContext();
+  }, 1500);
+
+  // ---- leerer Chat: Begruessung und Vorschlags-Karten statt leerer Flaeche ----
+  function aiSyncEmpty() {
+    const empty = document.getElementById("ai-empty");
+    if (!empty || !aiLogEl) return;
+    const isEmpty = !aiLogEl.children.length;
+    empty.classList.toggle("hidden", !isEmpty);
+    aiLogEl.classList.toggle("hidden", isEmpty);
+    document.getElementById("ai-quick")?.classList.toggle("hidden", isEmpty);
+    if (isEmpty) {
+      const first = aiMyName().split(/\s+/)[0];
+      const h = new Date().getHours();
+      const hi = h < 11 ? "Guten Morgen" : h < 18 ? "Hi" : "Guten Abend";
+      const g = document.getElementById("ai-empty-hi");
+      if (g) g.textContent = first ? hi + " " + first + "!" : hi + "!";
+    }
+  }
+  document.querySelectorAll("#ai-empty [data-q]").forEach((b) =>
+    b.addEventListener("click", () => {
+      if (!aiBusy) aiSend(b.dataset.q);
+    })
+  );
+  document.getElementById("ai-empty-fill")?.addEventListener("click", () => aiFillPage());
+  document.getElementById("ai-empty-area")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    aiPickArea();
+  });
+
   // Ausschnitte als kleine nummerierte Vorschaubilder ueber dem Eingabefeld, jedes mit x
   function aiRenderQuotes() {
     if (!aiQuoteEl) return;
@@ -21998,6 +22124,7 @@
     if (aiQuotes.length >= AI_MAX_QUOTES) return showToast("Höchstens " + AI_MAX_QUOTES + " Stellen auf einmal");
     aiQuotes.push(q);
     aiRenderQuotes();
+    aiRenderContext();
   }
   function aiClearQuotes() {
     aiQuotes = [];
@@ -22061,6 +22188,8 @@
     aiLastWorld = null;
     if (aiLogEl) aiLogEl.innerHTML = "";
     aiClearQuotes();
+    aiFillDiscard(true);
+    aiSyncEmpty();
   });
 
   // ---- Mathe im KI-Chat: $...$ / $$...$$ / \(...\) / \[...\] werden mit KaTeX gesetzt ----
@@ -22234,6 +22363,7 @@
       el.appendChild(row);
     }
     aiLogEl.appendChild(el);
+    aiSyncEmpty();
     aiLogEl.scrollTop = aiLogEl.scrollHeight;
     return el;
   }
@@ -22305,28 +22435,28 @@
       turn.text = head + (known.length ? "\n\nErkannter Text:\n" + known.join("\n\n") : "") + "\n\nFrage: " + q;
     }
     aiTurns.push(turn);
-    const wait = document.createElement("div");
-    wait.className = "ai-typing";
-    wait.textContent = "denkt nach…";
-    if (aiLogEl) {
-      aiLogEl.appendChild(wait);
-      aiLogEl.scrollTop = aiLogEl.scrollHeight;
-    }
+    aiSyncEmpty();
+    const wait = aiWait("denkt nach…");
     try {
-      // Seite nur fuer diese Anfrage (nicht im Verlauf: spart Daten, die KI sieht immer den neuesten Stand)
+      // Seite und Kontext nur fuer diese Anfrage (nicht im Verlauf: spart Daten, die KI sieht
+      // immer den neuesten Stand)
       let pack = null;
       const send = aiTurns.slice();
+      let info = "";
       if (!quoteTurn && aiHasSheet()) {
-        wait.textContent = "schaut aufs Blatt…";
+        wait.set("schaut aufs Blatt…");
         pack = await aiPagePack(!(viewOnly || myRole === "view"), false).catch(() => null);
         if (pack && !pack.error) {
-          const info = pack.fields.length
-            ? "\n\n[Bild: die aktuell sichtbare Seite. Leere Felder pink umrandet und nummeriert, Lage als Anteil (0 bis 1):\n" + pack.list + "]"
-            : "\n\n[Bild: die aktuell sichtbare Seite. Keine leeren Felder erkannt - 'fills' bleibt leer.]";
-          send[send.length - 1] = { role: "user", text: turn.text + info, image: pack.image };
+          info =
+            "\n\n[Bild: die aktuell sichtbare Seite, am Rand eine Skala 0-1000. " +
+            (pack.fields.length
+              ? "Erkannte leere Felder pink umrandet und nummeriert, Lage [ymin, xmin, ymax, xmax] in 0-1000:\n" + pack.list + "]"
+              : "Keine Felder automatisch erkannt - Luecken bei Bedarf selbst unter 'neu' angeben.]");
         } else pack = null;
-        wait.textContent = "denkt nach…";
+        wait.set("denkt nach…");
       }
+      const ctxText = aiContextText(pack);
+      send[send.length - 1] = Object.assign({}, turn, { text: ctxText + "\n\n" + turn.text + info }, pack ? { image: pack.image } : {});
       const r = await fetch("/api/ai/ask", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -22341,9 +22471,10 @@
       }
       const got = aiParseJson(d.text);
       const answer = got && typeof got.antwort === "string" ? got.antwort.trim() : got ? "" : String(d.text || "").trim();
-      const lines = pack && got && Array.isArray(got.fills) && got.fills.length ? aiShowFills(got.fills, pack.fields, pack.area) : null;
+      const wants = got && ((Array.isArray(got.fills) && got.fills.length) || (Array.isArray(got.neu) && got.neu.length));
+      const lines = pack && wants ? aiShowFills(got.fills, pack, got.neu) : null;
       let shown = answer;
-      if (lines) shown = (answer ? answer + "\n\n" : "") + "Vorschlag für " + aiFill.items.length + (aiFill.items.length === 1 ? " Feld" : " Felder") + " (gestrichelt auf dem Blatt):\n" + lines;
+      if (lines) shown = (answer ? answer + "\n\n" : "") + aiFillSummary(lines);
       if (!shown) shown = String(d.text || "").trim() || "(keine Antwort)";
       aiTurns.push({ role: "model", text: shown });
       const acts = lines ? aiFillActs() : [];
@@ -22460,8 +22591,11 @@
     return null;
   }
 
-  // Aktuelle Seite als Bild fuer die KI; leere erkannte Felder pink umrandet und nummeriert.
-  // withFields=false oder kein Arbeitsblatt: nur das Bild. {area, fields, image, list} oder {error}
+  // Aktuelle Seite als Bild fuer die KI; leere erkannte Felder pink umrandet und nummeriert,
+  // am Rand eine feine Skala 0-1000. Alle Lagen (Felder und Vorschlaege der KI) als
+  // [ymin, xmin, ymax, xmax] in 0-1000 bezogen auf genau dieses Bild - so rechnen wir sie exakt
+  // ins Blatt zurueck (die Aufnahme hat einen Rand und kann am Bildschirmrand abgeschnitten sein).
+  // withFields=false: ohne erkannte Felder. {area, fields, image, list, toWorld, ocr} oder {error}
   async function aiPagePack(withFields, fit = true) {
     let area = aiFillArea();
     // ganze Seite auf den Bildschirm, sonst fehlt ein Teil im Bild; im Chat nicht springen,
@@ -22497,10 +22631,33 @@
           .filter((f) => inArea(f) && f.t !== "sign" && !formFieldFilled(f))
           .slice(0, 80)
       : [];
-    const w = area.maxX - area.minX || 1;
-    const h = area.maxY - area.minY || 1;
-    const rel = (v, o, sz) => Math.round(((v - o) / sz) * 1000) / 1000;
+    let map = null; // Bildpixel <-> Welt
     const image = captureWorldRect(area, 1600, (cx, toPx) => {
+      const W = cx.canvas.width;
+      const H = cx.canvas.height;
+      const p0 = toPx(area.minX, area.minY);
+      const p1 = toPx(area.maxX, area.maxY);
+      map = { W, H, p0, p1 };
+      // feine Skala am oberen und linken Rand (alle 100 von 1000)
+      cx.save();
+      cx.fillStyle = "rgba(0,120,200,0.75)";
+      cx.strokeStyle = "rgba(0,120,200,0.5)";
+      cx.lineWidth = 1;
+      cx.font = "9px sans-serif";
+      cx.textBaseline = "top";
+      for (let k = 100; k < 1000; k += 100) {
+        const x = (k / 1000) * W;
+        const y = (k / 1000) * H;
+        cx.beginPath();
+        cx.moveTo(x, 0);
+        cx.lineTo(x, 6);
+        cx.moveTo(0, y);
+        cx.lineTo(6, y);
+        cx.stroke();
+        cx.fillText(String(k), x + 2, 1);
+        cx.fillText(String(k), 8, y - 4);
+      }
+      cx.restore();
       cx.font = "bold 13px sans-serif";
       cx.textBaseline = "middle";
       fields.forEach((f, i) => {
@@ -22517,34 +22674,139 @@
         cx.fillText(label, a.x - tw + 3, a.y + 8);
       });
     });
-    if (!image) return { error: "Konnte die Seite nicht als Bild aufnehmen." };
-    const list = fields
-      .map((f, i) => i + ": " + (f.t === "check" ? "Ankreuzfeld" : "Textfeld") + " x " + rel(f.x0, area.minX, w) + "-" + rel(f.x1, area.minX, w) + ", y " + rel(f.y0, area.minY, h) + "-" + rel(f.y1, area.minY, h))
-      .join("\n");
-    return { area, fields, image, list };
+    if (!image || !map) return { error: "Konnte die Seite nicht als Bild aufnehmen." };
+    const sx = (map.p1.x - map.p0.x) / (area.maxX - area.minX || 1);
+    const sy = (map.p1.y - map.p0.y) / (area.maxY - area.minY || 1);
+    // Welt -> 0..1000 im Bild und zurueck
+    const toBox = (x0, y0, x1, y1) => {
+      const n = (wx, wy) => ({ x: Math.round(((map.p0.x + (wx - area.minX) * sx) / map.W) * 1000), y: Math.round(((map.p0.y + (wy - area.minY) * sy) / map.H) * 1000) });
+      const a = n(x0, y0);
+      const c = n(x1, y1);
+      return [a.y, a.x, c.y, c.x];
+    };
+    const toWorld = (nx, ny) => ({ x: area.minX + ((nx / 1000) * map.W - map.p0.x) / sx, y: area.minY + ((ny / 1000) * map.H - map.p0.y) / sy });
+    const list = fields.map((f, i) => i + ": " + (f.t === "check" ? "Ankreuzfeld" : "Textfeld") + " [" + toBox(f.x0, f.y0, f.x1, f.y1).join(", ") + "]").join("\n");
+    // gedruckter Text der Seite (soweit erkannt) - hilft beim Lesen und beim Einrasten
+    const { lines: ocr } = textLinesIn(area.minX, area.minY, area.maxX, area.maxY);
+    return { area, fields, image, list, toWorld, toBox, ocr };
   }
 
-  // Vorschlaege der KI ({field, text}) als Vorschau auf das Blatt; gibt die Anzahl zurueck
-  function aiShowFills(fills, fields, area) {
+  // Vorschlag der KI fuer eine neue Luecke (kein erkanntes Feld) aufs Blatt einrasten:
+  // 1. liegt die Mitte in einem erkannten leeren Feld -> dieses Feld
+  // 2. Anker-Text ("nach 'Name:'") in der erkannten Schrift gefunden -> rechts daneben, gleiche Zeile
+  // 3. sonst die Box selbst (auf die Seite begrenzt), mit Mindesthoehe einer Schriftzeile
+  // Faellt die Stelle auf gedruckten Text oder schon Geschriebenes, wird sie verworfen.
+  function aiSnapNew(n, pack) {
+    const box = Array.isArray(n && n.box) ? n.box.map(Number) : null;
+    const anchor = typeof (n && n.nach) === "string" ? n.nach.trim().toLowerCase() : "";
+    const check = n && (n.art === "check" || n.art === "kreuz");
+    const A = pack.area;
+    let f = null;
+    let wb = null;
+    if (box && box.length === 4 && box.every(Number.isFinite)) {
+      const [ymin, xmin, ymax, xmax] = box;
+      const a = pack.toWorld(Math.min(xmin, xmax), Math.min(ymin, ymax));
+      const c = pack.toWorld(Math.max(xmin, xmax), Math.max(ymin, ymax));
+      wb = { x0: a.x, y0: a.y, x1: c.x, y1: c.y };
+      const mx = (wb.x0 + wb.x1) / 2;
+      const my = (wb.y0 + wb.y1) / 2;
+      const hit = pack.fields.find((q) => mx >= q.x0 && mx <= q.x1 && my >= q.y0 && my <= q.y1);
+      if (hit) return { f: hit, known: true };
+    }
+    // typische Zeilenhoehe aus der erkannten Schrift
+    const hs = pack.ocr.map((l) => l.y1 - l.y0).filter((h) => h > 2).sort((x, y) => x - y);
+    const lineH = hs.length ? hs[Math.floor(hs.length / 2)] : 18;
+    if (anchor) {
+      let best = null;
+      for (const l of pack.ocr) {
+        const words = l.words;
+        for (let i = 0; i < words.length; i++) {
+          // Anker kann mehrere Woerter haben: ab hier zusammensetzen
+          let t = "";
+          for (let j = i; j < words.length && t.length < anchor.length + 2; j++) {
+            t = (t ? t + " " : "") + String(words[j].t || "").toLowerCase();
+            if (t.replace(/\s+/g, " ").includes(anchor) || (anchor.length >= 3 && t.startsWith(anchor))) {
+              const w = words[j];
+              const d = wb ? Math.abs((w.y0 + w.y1) / 2 - (wb.y0 + wb.y1) / 2) : 0;
+              if (!best || d < best.d) best = { w, l, d };
+              break;
+            }
+          }
+        }
+      }
+      if (best) {
+        const h = Math.max(best.l.y1 - best.l.y0, lineH);
+        const x0 = best.w.x1 + h * 0.3;
+        // bis zum naechsten Wort in der Zeile, sonst bis zur Box/zum Rand
+        const next = best.l.words.filter((w) => w.x0 > best.w.x1 + 2).sort((p, q) => p.x0 - q.x0)[0];
+        const x1 = next ? next.x0 - h * 0.3 : wb && wb.x1 > x0 + h ? wb.x1 : Math.min(A.maxX, x0 + h * 12);
+        if (x1 - x0 > h * 0.8) f = { x0, y0: best.l.y1 - h * 1.15, x1, y1: best.l.y1 + h * 0.15 };
+      }
+    }
+    if (!f && wb) {
+      f = { x0: Math.max(A.minX, wb.x0), y0: Math.max(A.minY, wb.y0), x1: Math.min(A.maxX, wb.x1), y1: Math.min(A.maxY, wb.y1) };
+      if (check) {
+        const side = Math.max(Math.min(f.x1 - f.x0, f.y1 - f.y0), lineH * 0.7);
+        const cx = (f.x0 + f.x1) / 2;
+        const cy = (f.y0 + f.y1) / 2;
+        f = { x0: cx - side / 2, y0: cy - side / 2, x1: cx + side / 2, y1: cy + side / 2 };
+      } else if (f.y1 - f.y0 < lineH * 1.1) {
+        // Linie oder schmale Luecke: Zeile so hoch wie die Schrift, Unterkante bleibt (Schreiblinie)
+        f.y0 = f.y1 - lineH * 1.2;
+      }
+    }
+    if (!f || !(f.x1 - f.x0 > 4 && f.y1 - f.y0 > 4)) return null;
+    f.t = check ? "check" : "text";
+    f.ai = true;
+    // nicht auf Gedrucktes: Ueberlappung mit Woertern > 35 % der Flaeche -> weg
+    const area = (f.x1 - f.x0) * (f.y1 - f.y0);
+    let over = 0;
+    for (const l of pack.ocr)
+      for (const w of l.words) {
+        const ox = Math.min(f.x1, w.x1) - Math.max(f.x0, w.x0);
+        const oy = Math.min(f.y1, w.y1) - Math.max(f.y0, w.y0);
+        if (ox > 0 && oy > 0) over += ox * oy;
+      }
+    if (over > area * 0.35) return null;
+    if (formFieldFilled(f)) return null; // dort steht schon was
+    return { f, known: false };
+  }
+
+  // Vorschlaege der KI als Vorschau auf das Blatt: fills = erkannte Felder ({field, text}),
+  // neu = selbst gefundene Luecken ({box, nach, art, text}). Gibt die Zeilen fuer den Chat zurueck.
+  function aiShowFills(fills, pack, neu) {
     aiFillDiscard(true);
+    const fields = pack.fields;
     const items = [];
-    const seen = new Set();
+    const used = new Set();
+    const push = (f, raw, label) => {
+      // aufs Blatt kommt Klartext (x², √(…)), kein LaTeX
+      const t = aiPlainMathText(String(raw || "")).trim();
+      if (!t || used.has(f)) return;
+      if (items.some((x) => x.f.ai && f.ai && Math.max(0, Math.min(x.f.x1, f.x1) - Math.max(x.f.x0, f.x0)) * Math.max(0, Math.min(x.f.y1, f.y1) - Math.max(x.f.y0, f.y0)) > 0.4 * (f.x1 - f.x0) * (f.y1 - f.y0))) return;
+      used.add(f);
+      if (f.t === "check") {
+        if (/^(x|ja|true|1|✓|✔)$/i.test(t)) items.push({ f, text: "X", check: true, label });
+      } else items.push({ f, text: t.slice(0, 600), label });
+    };
     for (const it of Array.isArray(fills) ? fills : []) {
       const i = Number(it && it.field);
-      // aufs Blatt kommt Klartext (x², √(…)), kein LaTeX
-      const t = aiPlainMathText(String((it && it.text) || "")).trim();
-      if (!Number.isInteger(i) || i < 0 || i >= fields.length || !t || seen.has(i)) continue;
-      seen.add(i);
-      const f = fields[i];
-      if (f.t === "check") {
-        if (/^(x|ja|true|1|✓|✔)$/i.test(t)) items.push({ f, text: "X", check: true });
-      } else items.push({ f, text: t.slice(0, 600) });
+      if (!Number.isInteger(i) || i < 0 || i >= fields.length) continue;
+      push(fields[i], it.text, "Feld " + i);
+    }
+    let k = 0;
+    for (const n of Array.isArray(neu) ? neu.slice(0, 40) : []) {
+      const got = aiSnapNew(n, pack);
+      if (!got) continue;
+      push(got.f, n.text, got.known ? "Feld " + fields.indexOf(got.f) : "Neu " + ++k);
     }
     if (!items.length) return null;
-    aiFill = { items, area };
+    aiFill = { items, area: pack.area };
     requestRedraw();
-    return items.map((x) => fields.indexOf(x.f) + ": " + x.text).join("\n");
+    return items.map((x) => x.label + ": " + x.text).join("\n");
   }
+  const aiFillSummary = (lines) =>
+    "Vorschlag für " + aiFill.items.length + (aiFill.items.length === 1 ? " Stelle" : " Stellen") + " (gestrichelt auf dem Blatt):\n" + lines;
   const aiFillActs = () => [
     { label: "Übernehmen", run: aiFillApply },
     { label: "Verwerfen", run: () => aiFillDiscard() },
@@ -22562,17 +22824,10 @@
   async function aiFillPage() {
     if (aiBusy) return;
     if (viewOnly || myRole === "view") return showToast("Nur ansehen: hier kann man nichts ändern");
+    if (!currentBoardId) return aiAddMsg("err", "Erst ein Blatt öffnen.");
     aiFillDiscard(true);
-    const ids = window.sofiaFieldTargets ? window.sofiaFieldTargets() : [];
-    if (!ids.length) return aiAddMsg("err", "Hier ist kein Arbeitsblatt. Öffne eine Seite mit PDF oder Bild.");
     aiFillSetBusy(true);
-    const wait = document.createElement("div");
-    wait.className = "ai-typing";
-    wait.textContent = "sucht die Felder…";
-    if (aiLogEl) {
-      aiLogEl.appendChild(wait);
-      aiLogEl.scrollTop = aiLogEl.scrollHeight;
-    }
+    const wait = aiWait("schaut sich die Seite an…");
     try {
       const pack = await aiPagePack(true);
       if (pack.error) {
@@ -22580,20 +22835,21 @@
         aiAddMsg("err", pack.error);
         return;
       }
-      const { area, fields, image, list } = pack;
-      if (!fields.length) {
-        wait.remove();
-        aiAddMsg("err", "Keine leeren Felder gefunden. Tipp im Menü auf „Textfelder erkennen“ und versuch es nochmal.");
-        return;
-      }
-      wait.textContent = "füllt " + fields.length + (fields.length === 1 ? " Feld" : " Felder") + " aus…";
+      wait.set(pack.fields.length ? "füllt aus (" + pack.fields.length + " Felder erkannt, sucht weitere Lücken)…" : "sucht Lücken zum Ausfüllen…");
       const extra = aiInput && aiInput.value.trim() ? "\n\nHinweis vom Schüler: " + aiInput.value.trim() : "";
+      const ctxText = aiContextText(pack);
       const text =
-        "Die leeren Felder sind im Bild pink umrandet und links oben nummeriert. Lage als Anteil der Seite (0 bis 1):\n" + list + extra;
+        ctxText +
+        "\n\n" +
+        (pack.fields.length
+          ? "Erkannte leere Felder (im Bild pink umrandet und nummeriert), Lage [ymin, xmin, ymax, xmax] in 0-1000 des Bildes:\n" + pack.list
+          : "Es wurden keine Felder automatisch erkannt.") +
+        "\n\nSuch zusaetzlich selbst Luecken, die ausgefuellt werden sollen (Linien, Unterstriche, Kaestchen, leere Stellen nach einer Frage oder nach '='), und gib sie unter 'neu' an." +
+        extra;
       const r = await fetch("/api/ai/ask", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ turns: [{ role: "user", text, image }], json: true, model: aiChosenModel() }),
+        body: JSON.stringify({ turns: [{ role: "user", text, image: pack.image }], json: true, model: aiChosenModel() }),
       });
       const d = await r.json().catch(() => null);
       wait.remove();
@@ -22603,12 +22859,12 @@
       }
       const got = aiParseJson(d.text);
       const note = got && typeof got.note === "string" ? got.note.trim() : "";
-      const lines = aiShowFills(got && got.fills, fields, area);
+      const lines = aiShowFills(got && got.fills, pack, got && got.neu);
       if (!lines) {
-        aiAddMsg("ai", note || "Die KI wusste zu keinem Feld eine sichere Antwort.");
+        aiAddMsg("ai", note || "Ich hab auf dieser Seite nichts gefunden, das ich sicher ausfüllen kann.");
         return;
       }
-      aiAddMsg("ai", "Vorschlag für " + aiFill.items.length + (aiFill.items.length === 1 ? " Feld" : " Felder") + " (gestrichelt auf dem Blatt):\n" + lines + (note ? "\n\n" + note : ""), aiFillActs());
+      aiAddMsg("ai", aiFillSummary(lines) + (note ? "\n\n" + note : ""), aiFillActs());
     } catch (err) {
       wait.remove();
       aiAddMsg("err", "Server nicht erreichbar.");
@@ -22670,8 +22926,9 @@
     ctx.lineWidth = 1.5 / scale;
     for (const it of aiFill.items) {
       const f = it.f;
-      ctx.strokeStyle = "rgba(103,80,164,0.85)";
-      ctx.fillStyle = "rgba(103,80,164,0.08)";
+      // selbst gefundene Luecken in Tertiaerfarbe, erkannte Felder lila
+      ctx.strokeStyle = f.ai ? "rgba(125,82,96,0.9)" : "rgba(103,80,164,0.85)";
+      ctx.fillStyle = f.ai ? "rgba(125,82,96,0.08)" : "rgba(103,80,164,0.08)";
       ctx.fillRect(f.x0, f.y0, f.x1 - f.x0, f.y1 - f.y0);
       ctx.strokeRect(f.x0, f.y0, f.x1 - f.x0, f.y1 - f.y0);
       const g = it.check ? null : formTextGeom(f);
