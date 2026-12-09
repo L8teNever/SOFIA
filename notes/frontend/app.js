@@ -6944,7 +6944,7 @@
   function placeContextMenu(el, clientX, clientY) {
     if (!el) return;
     const w = 188;
-    const h = 52;
+    const h = el.offsetHeight || 52;
     let left = clientX + 10;
     let top = clientY + 10;
     if (left + w > window.innerWidth - 8) left = Math.max(8, clientX - w - 10);
@@ -6952,11 +6952,24 @@
     el.style.left = left + "px";
     el.style.top = top + "px";
   }
+  // Zwischenablage des Geraets (Bild/Text aus anderen Apps) lesbar?
+  const sysClipOk = () => !!(navigator.clipboard && (navigator.clipboard.read || navigator.clipboard.readText));
   function showPasteMenu(clientX, clientY, world) {
-    if (!pasteMenu || !strokeClipboard.length) return;
+    if (!pasteMenu || (!strokeClipboard.length && !sysClipOk())) return;
     hideEraseAllMenu();
     pasteAnchorWorld = world;
     lastPointerWorld = world;
+    const own = document.getElementById("btn-paste-here");
+    const clip = document.getElementById("btn-paste-clip");
+    if (own) own.classList.toggle("hidden", !strokeClipboard.length);
+    if (clip) {
+      clip.classList.toggle("hidden", !sysClipOk());
+      // nur ein Knopf: dann heisst er einfach "Einfuegen"
+      clip.querySelector(".paste-clip-label").textContent = strokeClipboard.length ? "Aus Zwischenablage" : "Einfügen";
+      // zuletzt woanders kopiert (App war im Hintergrund): Zwischenablage zuerst
+      if (own && sysClipNewer()) pasteMenu.insertBefore(clip, own);
+      else if (own) pasteMenu.insertBefore(own, clip);
+    }
     pasteMenu.classList.remove("hidden");
     placeContextMenu(pasteMenu, clientX, clientY);
   }
@@ -6998,7 +7011,8 @@
   function armPasteHold(e, world) {
     clearPasteHold();
     pasteHoldConsumed = false;
-    if (!strokeClipboard.length) return;
+    if (!strokeClipboard.length && !sysClipOk()) return;
+    if (viewOnly || myRole === "view") return;
     if (!boardEmptyAt(world)) return;
     pasteHoldStart = {
       world,
@@ -7185,11 +7199,139 @@
       return;
     }
     if (meta && key === "v") {
-      e.preventDefault();
-      pasteClipboard();
+      // kein preventDefault: dann kommt das "paste"-Ereignis mit dem Inhalt der Zwischenablage.
+      // Kommt keins (manche Browser ohne Eingabefeld), nach kurzer Zeit die eigenen Striche.
+      pasteEventSeen = false;
+      setTimeout(() => {
+        if (!pasteEventSeen) pasteClipboard();
+      }, 150);
     }
   });
   updateUndoRedoButtons();
+
+  // ---- Einfuegen aus der Zwischenablage des Geraets: Bilder (Screenshot, kopiertes Foto) und Text ----
+  let pasteEventSeen = false;
+  let internalCopyAt = 0; // wann zuletzt in Notes kopiert/ausgeschnitten
+  let awayAt = 0; // wann die App zuletzt im Hintergrund war (dort koennte man etwas kopiert haben)
+  window.addEventListener("blur", () => (awayAt = Date.now()));
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) awayAt = Date.now();
+  });
+  function sysClipNewer() {
+    return awayAt > internalCopyAt;
+  }
+  function clipTarget() {
+    const w = pasteAnchorWorld || lastPointerWorld;
+    if (w) {
+      const p = worldToScreen(w.x, w.y);
+      if (p.x >= viewLeft && p.x <= window.innerWidth - viewRight && p.y >= 0 && p.y <= window.innerHeight) return w;
+    }
+    return screenToWorld(viewLeft + (window.innerWidth - viewLeft - viewRight) / 2, window.innerHeight / 2);
+  }
+  async function insertClipImage(blob, world) {
+    if (viewOnly || myRole === "view") return showToast("Nur ansehen: hier kann man nichts ändern");
+    if (!currentBoardId) return;
+    showToast("Bild wird eingefügt…");
+    try {
+      const type = blob.type || "image/png";
+      const file = new File([blob], "Zwischenablage." + (type.split("/")[1] || "png"), { type });
+      const st = await importImageFile(file, { x: world.x, y: world.y, center: true });
+      if (!st) return showToast("Bild ließ sich nicht einfügen");
+      setTool("select");
+      selectStrokeIds([st.id]);
+      requestRedraw();
+      showToast("Bild eingefügt");
+    } catch (err) {
+      showToast("Bild ließ sich nicht einfügen");
+    }
+  }
+  function insertClipText(text, world) {
+    if (viewOnly || myRole === "view") return showToast("Nur ansehen: hier kann man nichts ändern");
+    const t = String(text || "").replace(/\r\n?/g, "\n").trim().slice(0, 20000);
+    if (!t || !currentBoardId) return;
+    const size = Math.max(14, Math.round(textSize || 22));
+    const width = Math.min(520, Math.max(160, (window.innerWidth - viewLeft - viewRight) * 0.5 / scale));
+    const stroke = {
+      id: uuid(),
+      tool: "text",
+      color: currentColor,
+      size,
+      points: boxTextPoints(r2(world.x - width / 2), r2(world.y), t, size, width, [{ t }]),
+      extra: { box: true, width },
+    };
+    stampBoardPage(stroke);
+    stroke.bbox = strokeWorldBBox(stroke);
+    boardStrokes.set(stroke.id, stroke);
+    wsSend({ type: "stroke_move", stroke: serializeStroke(stroke) });
+    pushUndo({ type: "add", stroke: cloneStroke(stroke) });
+    setTool("select");
+    selectStrokeIds([stroke.id]);
+    requestRedraw();
+  }
+  // Tipp auf "Aus Zwischenablage": dort liest der Browser die Zwischenablage (iPad/Safari fragt
+  // dabei einmal mit einer kleinen "Einfuegen"-Blase nach)
+  async function pasteFromSystemClipboard() {
+    hidePasteMenu();
+    const world = clipTarget();
+    pasteAnchorWorld = null;
+    if (!sysClipOk()) return showToast("Zwischenablage hier nicht lesbar – Strg+V benutzen");
+    let text = "";
+    try {
+      if (navigator.clipboard.read) {
+        const items = await navigator.clipboard.read();
+        for (const item of items) {
+          const img = item.types.find((t) => t.startsWith("image/"));
+          if (img) return insertClipImage(await item.getType(img), world);
+        }
+        for (const item of items) {
+          if (item.types.includes("text/plain")) {
+            text = await (await item.getType("text/plain")).text();
+            if (text.trim()) break;
+          }
+        }
+      }
+    } catch (err) {
+      // read() verweigert oder nicht erlaubt: Text geht oft trotzdem
+    }
+    if (!text.trim() && navigator.clipboard.readText) {
+      try {
+        text = await navigator.clipboard.readText();
+      } catch (err) {
+        return showToast("Kein Zugriff auf die Zwischenablage");
+      }
+    }
+    if (text.trim()) return insertClipText(text, world);
+    showToast("In der Zwischenablage ist kein Bild und kein Text");
+  }
+  document.getElementById("btn-paste-clip")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    pasteFromSystemClipboard();
+  });
+  // Strg/Cmd+V (und Einfuegen ueber das Browser-Menue) auf dem Blatt
+  window.addEventListener("paste", (e) => {
+    const el = e.target;
+    if (el && (el.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName))) return; // Eingabefelder machen es selbst
+    if (textEdit || !currentBoardId) return;
+    pasteEventSeen = true;
+    const dt = e.clipboardData;
+    const files = dt ? Array.from(dt.files || []).filter((f) => /^image\//.test(f.type)) : [];
+    const text = dt ? dt.getData("text/plain") : "";
+    // eigene Striche, wenn sie das Neueste sind (oder nichts anderes da ist)
+    if (strokeClipboard.length && (!sysClipNewer() || (!files.length && !text.trim()))) {
+      e.preventDefault();
+      pasteClipboard();
+      return;
+    }
+    if (files.length) {
+      e.preventDefault();
+      insertClipImage(files[0], clipTarget());
+      return;
+    }
+    if (text.trim()) {
+      e.preventDefault();
+      insertClipText(text, clipTarget());
+    }
+  });
 
   // ---- Formen-Erkennung (Linie/Rechteck/Dreieck/Kreis beim Halten) ------
   let holdTimer = null;
@@ -14302,6 +14444,7 @@
     const clones = selectedStrokes().map(cloneStroke);
     if (!clones.length) return false;
     strokeClipboard = clones;
+    internalCopyAt = Date.now();
     syncSelectionToolbar();
     return true;
   }
@@ -14320,6 +14463,7 @@
     const clones = selectedStrokes().map(cloneStroke);
     if (!clones.length) return false;
     strokeClipboard = clones.map(cloneStroke);
+    internalCopyAt = Date.now();
     const ids = clones.map((s) => s.id);
     removeStrokes(ids);
     pushUndo({ type: "erase", strokes: clones });

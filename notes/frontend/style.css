@@ -7034,3 +7034,7 @@ html[data-theme="dark"] .ai-area-hint .ai-area-done { background: #6750a4; color
 
 /* schmal (Handy): Karten einspaltig, wenn es eng wird */
 @media (max-width: 360px) { .ai-empty-cards { grid-template-columns: 1fr; } }
+
+/* Einfuegen-Menue (langes Druecken): eigene Striche und/oder Zwischenablage untereinander */
+.paste-menu:not(.hidden) { display: flex; flex-direction: column; gap: 4px; }
+.paste-menu button.hidden { display: none; }
