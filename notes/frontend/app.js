@@ -22450,8 +22450,10 @@
           info =
             "\n\n[Bild: die aktuell sichtbare Seite, am Rand eine Skala 0-1000. " +
             (pack.fields.length
-              ? "Erkannte leere Felder pink umrandet und nummeriert, Lage [ymin, xmin, ymax, xmax] in 0-1000:\n" + pack.list + "]"
-              : "Keine Felder automatisch erkannt - Luecken bei Bedarf selbst unter 'neu' angeben.]");
+              ? "Leere Felder und Luecken pink umrandet, Nummer links daneben; Beschreibung und Lage [ymin, xmin, ymax, xmax] in 0-1000:\n" + pack.list + "]"
+              : /^ida:/.test(aiChosenModel() || "")
+                ? "Keine Felder oder Luecken erkannt - 'fills' bleibt leer.]"
+                : "Keine Felder automatisch erkannt - Luecken bei Bedarf selbst unter 'neu' angeben.]");
         } else pack = null;
         wait.set("denkt nach…");
       }
@@ -22591,6 +22593,82 @@
     return null;
   }
 
+  // Luecken aus der erkannten Schrift: freie Stelle nach einem Wort, das auf "=", ":" oder "?"
+  // endet (z. B. "3 + 4 =", "Name:"), und Unterstrich-/Punkt-Luecken ("____", "....."), soweit
+  // kein erkanntes Feld dort liegt und noch nichts dasteht.
+  function aiTextGaps(ocr, fields, area) {
+    const out = [];
+    const overlaps = (g, q) => {
+      const ox = Math.min(g.x1, q.x1) - Math.max(g.x0, q.x0);
+      const oy = Math.min(g.y1, q.y1) - Math.max(g.y0, q.y0);
+      return ox > 0 && oy > 0 && ox * oy > 0.25 * Math.min((g.x1 - g.x0) * (g.y1 - g.y0), (q.x1 - q.x0) * (q.y1 - q.y0));
+    };
+    const words = [];
+    for (const l of ocr) for (const w of l.words) words.push(w);
+    const add = (g) => {
+      if (!(g.x1 - g.x0 > 6 && g.y1 - g.y0 > 4)) return;
+      if (fields.some((f) => overlaps(g, f)) || out.some((f) => overlaps(g, f))) return;
+      if (formFieldFilled(g)) return;
+      out.push(Object.assign(g, { t: "text", gap: true, ai: true }));
+    };
+    for (const l of ocr) {
+      const ws = l.words.slice().sort((a, b) => a.x0 - b.x0);
+      const h = Math.max(8, l.y1 - l.y0);
+      ws.forEach((w) => {
+        const t = String(w.t || "").trim();
+        if (/^[_.…]{3,}$/.test(t)) return add({ x0: w.x0, y0: l.y1 - h * 1.15, x1: w.x1, y1: l.y1 + h * 0.15 });
+        if (!/[=:?]$/.test(t)) return;
+        const x0 = w.x1 + h * 0.35;
+        // bis zum naechsten Wort auf dieser Hoehe (auch aus anderen erkannten Zeilen), sonst ein Stueck weit
+        let x1 = Math.min(area.maxX - h * 0.3, x0 + h * 9);
+        for (const q of words) {
+          if (q.x0 > w.x1 + 1 && q.y1 > l.y0 && q.y0 < l.y1) x1 = Math.min(x1, q.x0 - h * 0.35);
+        }
+        // ein "Name:"/"=" direkt vor dem naechsten Wort ist keine Luecke
+        if (x1 - x0 < h * 1.6) return;
+        // Frage/Doppelpunkt am Zeilenende mit Antwortfeld direkt darunter: dort gehoert die Antwort hin
+        const isLast = ws[ws.length - 1] === w;
+        if (isLast && /[?:]$/.test(t) && fields.some((f) => f.y0 >= l.y0 && f.y0 - l.y1 < h * 4 && f.x1 > l.x0 && f.x0 < l.x1 + h * 4)) return;
+        add({ x0, y0: l.y1 - h * 1.15, x1, y1: l.y1 + h * 0.15 });
+      });
+    }
+    return out.slice(0, 40);
+  }
+  // Feld in Worten beschreiben (fuer die KI - Claude liest Text besser als Koordinaten):
+  // die Woerter direkt links davon in derselben Zeile, sonst die Zeile darueber
+  function aiFieldDesc(f, ocr) {
+    const h = Math.max(6, f.y1 - f.y0);
+    const clip = (t) => (t.length > 44 ? "…" + t.slice(-43) : t);
+    const inRow = (w) => {
+      const c = (w.y0 + w.y1) / 2;
+      return c >= f.y0 - h * 0.25 && c <= f.y1 + h * 0.25;
+    };
+    const all = [];
+    for (const l of ocr) for (const w of l.words) all.push(w);
+    // links in derselben Zeile: nur die zusammenhaengenden Woerter direkt davor
+    let left = all.filter((w) => inRow(w) && w.x1 <= f.x0 + 2 && f.x0 - w.x1 < Math.max(h, 20) * 10).sort((a, b) => a.x0 - b.x0);
+    let k = left.length - 1;
+    const wh = left.length ? Math.max(8, left[k].y1 - left[k].y0) : 8;
+    while (k > 0 && left.length - k < 6 && left[k].x0 - left[k - 1].x1 < wh * 1.2) k--;
+    left = left.slice(k);
+    // bei Kaestchen: was rechts daneben steht (Antwort-Text)
+    const right = f.t === "check" ? all.filter((w) => inRow(w) && w.x1 > f.x1 && w.x0 - f.x1 < h * 3).sort((a, b) => a.x0 - b.x0)[0] : null;
+    // darueber: die naechste erkannte Zeile direkt ueber dem Feld, davon die Woerter ueber dem Feld
+    // (breites Feld: die ganze Zeile, z. B. die Aufgabe; Tabellenzelle: der Spaltenkopf)
+    let aboveLine = null;
+    for (const l of ocr) {
+      if (l.y1 > f.y0 + 2 || f.y0 - l.y1 > Math.max(h * 1.5, 30)) continue;
+      if (l.x1 < f.x0 - h || l.x0 > f.x1) continue;
+      if (!aboveLine || l.y1 > aboveLine.y1) aboveLine = l;
+    }
+    const aboveRow = aboveLine ? aboveLine.words.filter((w) => w.x1 > f.x0 - h * 0.5 && w.x0 < f.x1).sort((a, b) => a.x0 - b.x0) : [];
+    const parts = [];
+    if (right) parts.push("vor \"" + right.t + "\"");
+    if (left.length) parts.push("rechts von \"" + clip(left.map((w) => w.t).join(" ")) + "\"");
+    if (aboveRow.length) parts.push("unter \"" + clip(aboveRow.map((w) => w.t).join(" ")) + "\"");
+    return parts.slice(0, 2).join(", ");
+  }
+
   // Aktuelle Seite als Bild fuer die KI; leere erkannte Felder pink umrandet und nummeriert,
   // am Rand eine feine Skala 0-1000. Alle Lagen (Felder und Vorschlaege der KI) als
   // [ymin, xmin, ymax, xmax] in 0-1000 bezogen auf genau dieses Bild - so rechnen wir sie exakt
@@ -22615,6 +22693,9 @@
     }
     const ids = withFields && window.sofiaFieldTargets ? window.sofiaFieldTargets() : [];
     for (const id of ids) await loadMediaFields(id);
+    // gedruckten Text der Seite laden (sonst fehlen Kontext, Anker und Luecken nach "=" / ":")
+    const textIds = [...new Set(textSourcesIn(area.minX, area.minY, area.maxX, area.maxY).map((x) => x.mediaId))];
+    await Promise.race([Promise.all(textIds.map((id) => loadMediaText(id).catch(() => null))), new Promise((res) => setTimeout(res, 6000))]);
     formFieldFrame.frame = -1;
     requestRedraw();
     await nextFrame();
@@ -22626,11 +22707,27 @@
       const my = (f.y0 + f.y1) / 2;
       return mx >= area.minX && mx <= area.maxX && my >= area.minY && my <= area.maxY;
     };
-    const fields = ids.length
+    const detected = ids.length
       ? formFieldsAll()
           .filter((f) => inArea(f) && f.t !== "sign" && !formFieldFilled(f))
           .slice(0, 80)
       : [];
+    const { lines: ocr } = textLinesIn(area.minX, area.minY, area.maxX, area.maxY);
+    // dazu Luecken aus der Schrift, die der Feld-Erkenner nicht kennt; alles in einer Nummerierung
+    const fields = detected.concat(aiTextGaps(ocr, detected, area)).slice(0, 90);
+    for (const f of fields) {
+      f.desc = aiFieldDesc(f, ocr);
+      // gedrucktes Wort direkt links im selben Kasten (Tabellenzelle "2 [ ]") - fuer den Doppel-Check
+      const h = Math.max(6, f.y1 - f.y0);
+      let near = null;
+      for (const l of ocr)
+        for (const w of l.words) {
+          const c = (w.y0 + w.y1) / 2;
+          if (c < f.y0 || c > f.y1 || w.x1 > f.x0 + 2 || f.x0 - w.x1 > h * 0.8) continue;
+          if (!near || w.x1 > near.x1) near = w;
+        }
+      f.leftText = near ? String(near.t || "").trim().toLowerCase() : "";
+    }
     let map = null; // Bildpixel <-> Welt
     const image = captureWorldRect(area, 1600, (cx, toPx) => {
       const W = cx.canvas.width;
@@ -22658,20 +22755,32 @@
         cx.fillText(String(k), 8, y - 4);
       }
       cx.restore();
-      cx.font = "bold 13px sans-serif";
+      // Nummern gross und mit weissem Rand: das Bild wird beim Modell verkleinert (Claude ~1,15 MP)
+      const fs = Math.max(15, Math.round(Math.max(W, H) / 85));
+      cx.font = "bold " + fs + "px sans-serif";
       cx.textBaseline = "middle";
       fields.forEach((f, i) => {
         const a = toPx(f.x0, f.y0);
         const b = toPx(f.x1, f.y1);
         cx.strokeStyle = "rgba(220,0,90,0.9)";
-        cx.lineWidth = 1.5;
+        cx.lineWidth = 2;
+        if (f.gap) cx.setLineDash([6, 4]);
         cx.strokeRect(a.x, a.y, b.x - a.x, b.y - a.y);
+        cx.setLineDash([]);
         const label = String(i);
-        const tw = cx.measureText(label).width + 6;
-        cx.fillStyle = "rgba(220,0,90,0.95)";
-        cx.fillRect(a.x - tw, a.y, tw, 15);
+        const tw = cx.measureText(label).width + 8;
+        const lh = fs + 4;
+        // Textfelder: Nummer IN den Kasten (links), sonst verdeckt sie den Text davor ("Name:", "=");
+        // Kaestchen sind zu klein - dort links davor
+        const inside = f.t !== "check" && b.x - a.x > tw * 2.2;
+        const lx = inside ? a.x + 3 : Math.max(0, a.x - tw - 3);
+        const ly = Math.max(0, a.y + (b.y - a.y) / 2 - lh / 2);
         cx.fillStyle = "#fff";
-        cx.fillText(label, a.x - tw + 3, a.y + 8);
+        cx.fillRect(lx - 2, ly - 2, tw + 4, lh + 4);
+        cx.fillStyle = "rgba(220,0,90,1)";
+        cx.fillRect(lx, ly, tw, lh);
+        cx.fillStyle = "#fff";
+        cx.fillText(label, lx + 4, ly + lh / 2 + 1);
       });
     });
     if (!image || !map) return { error: "Konnte die Seite nicht als Bild aufnehmen." };
@@ -22685,9 +22794,9 @@
       return [a.y, a.x, c.y, c.x];
     };
     const toWorld = (nx, ny) => ({ x: area.minX + ((nx / 1000) * map.W - map.p0.x) / sx, y: area.minY + ((ny / 1000) * map.H - map.p0.y) / sy });
-    const list = fields.map((f, i) => i + ": " + (f.t === "check" ? "Ankreuzfeld" : "Textfeld") + " [" + toBox(f.x0, f.y0, f.x1, f.y1).join(", ") + "]").join("\n");
-    // gedruckter Text der Seite (soweit erkannt) - hilft beim Lesen und beim Einrasten
-    const { lines: ocr } = textLinesIn(area.minX, area.minY, area.maxX, area.maxY);
+    const list = fields
+      .map((f, i) => i + ": " + (f.t === "check" ? "Ankreuzfeld" : f.gap ? "Luecke" : "Textfeld") + (f.desc ? " " + f.desc : "") + " [" + toBox(f.x0, f.y0, f.x1, f.y1).join(", ") + "]")
+      .join("\n");
     return { area, fields, image, list, toWorld, toBox, ocr };
   }
 
@@ -22696,7 +22805,7 @@
   // 2. Anker-Text ("nach 'Name:'") in der erkannten Schrift gefunden -> rechts daneben, gleiche Zeile
   // 3. sonst die Box selbst (auf die Seite begrenzt), mit Mindesthoehe einer Schriftzeile
   // Faellt die Stelle auf gedruckten Text oder schon Geschriebenes, wird sie verworfen.
-  function aiSnapNew(n, pack) {
+  function aiSnapNew(n, pack, strict) {
     const box = Array.isArray(n && n.box) ? n.box.map(Number) : null;
     const anchor = typeof (n && n.nach) === "string" ? n.nach.trim().toLowerCase() : "";
     const check = n && (n.art === "check" || n.art === "kreuz");
@@ -22743,6 +22852,8 @@
         if (x1 - x0 > h * 0.8) f = { x0, y0: best.l.y1 - h * 1.15, x1, y1: best.l.y1 + h * 0.15 };
       }
     }
+    // IDA/Claude schaetzt Koordinaten ungenau: ohne gefundenen Anker lieber nichts eintragen
+    if (!f && strict) return null;
     if (!f && wb) {
       f = { x0: Math.max(A.minX, wb.x0), y0: Math.max(A.minY, wb.y0), x1: Math.min(A.maxX, wb.x1), y1: Math.min(A.maxY, wb.y1) };
       if (check) {
@@ -22783,6 +22894,8 @@
       // aufs Blatt kommt Klartext (x², √(…)), kein LaTeX
       const t = aiPlainMathText(String(raw || "")).trim();
       if (!t || used.has(f)) return;
+      // wiederholt nur den Wert, der schon gedruckt im Kasten steht (z. B. Tabelle) -> nicht nochmal
+      if (f.leftText && t.toLowerCase() === f.leftText) return;
       if (items.some((x) => x.f.ai && f.ai && Math.max(0, Math.min(x.f.x1, f.x1) - Math.max(x.f.x0, f.x0)) * Math.max(0, Math.min(x.f.y1, f.y1) - Math.max(x.f.y0, f.y0)) > 0.4 * (f.x1 - f.x0) * (f.y1 - f.y0))) return;
       used.add(f);
       if (f.t === "check") {
@@ -22792,11 +22905,11 @@
     for (const it of Array.isArray(fills) ? fills : []) {
       const i = Number(it && it.field);
       if (!Number.isInteger(i) || i < 0 || i >= fields.length) continue;
-      push(fields[i], it.text, "Feld " + i);
+      push(fields[i], it.text, (fields[i].gap ? "Lücke " : "Feld ") + i);
     }
     let k = 0;
     for (const n of Array.isArray(neu) ? neu.slice(0, 40) : []) {
-      const got = aiSnapNew(n, pack);
+      const got = aiSnapNew(n, pack, /^ida:/.test(aiChosenModel() || ""));
       if (!got) continue;
       push(got.f, n.text, got.known ? "Feld " + fields.indexOf(got.f) : "Neu " + ++k);
     }
@@ -22844,7 +22957,9 @@
         (pack.fields.length
           ? "Erkannte leere Felder (im Bild pink umrandet und nummeriert), Lage [ymin, xmin, ymax, xmax] in 0-1000 des Bildes:\n" + pack.list
           : "Es wurden keine Felder automatisch erkannt.") +
-        "\n\nSuch zusaetzlich selbst Luecken, die ausgefuellt werden sollen (Linien, Unterstriche, Kaestchen, leere Stellen nach einer Frage oder nach '='), und gib sie unter 'neu' an." +
+        (/^ida:/.test(aiChosenModel() || "")
+          ? "\n\nNimm nur Nummern aus der Liste. Die Nummer steht im Bild links im Kasten (bei Kaestchen links davor)."
+          : "\n\nSuch zusaetzlich selbst Luecken, die ausgefuellt werden sollen (Linien, Unterstriche, Kaestchen, leere Stellen nach einer Frage oder nach '='), und gib sie unter 'neu' an.") +
         extra;
       const r = await fetch("/api/ai/ask", {
         method: "POST",

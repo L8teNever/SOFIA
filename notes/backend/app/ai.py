@@ -233,6 +233,44 @@ CHAT_SYSTEM = (
 )
 
 
+# IDA/Claude: Koordinaten schaetzen klappt dort unzuverlaessig - Claude waehlt nur Nummern aus der
+# Liste (Felder + Luecken, die Notes selbst gefunden hat, jeweils mit Beschreibung in Worten).
+_PICK_RULES = (
+    "- Jede Nummer steht im Bild links in ihrem pink umrandeten Kasten (bei Ankreuzkaestchen links davor); in der Liste steht dazu in Worten, "
+    "wo der Kasten ist (z. B. rechts von \"Name:\"). Ordne Nummer und Aufgabe ueber diese Beschreibung und das Bild zu.\n"
+    "- Kaesten/Tabellenzellen, in denen schon etwas gedruckt steht (auch wenn es direkt links neben dem Kasten in "
+    "derselben Zelle steht, z. B. 'rechts von \"2\"' in einer Tabelle), sind schon ausgefuellt - nicht nochmal.\n"
+    "- Gib nur Nummern aus der Liste an, nie eigene Koordinaten. Passt keine Nummer, lass es weg und sag es in "
+)
+FILL_SYSTEM_IDA = (
+    FILL_SYSTEM.split("Antworte NUR")[0]
+    + "Antworte NUR mit JSON in genau dieser Form:\n"
+    '{"fills": [{"field": 0, "text": "..."}], "note": "kurzer Hinweis oder leer"}\n'
+    "Regeln:\n"
+    + _PICK_RULES + "'note'.\n"
+    "- Nur Felder ausfuellen, zu denen du die Antwort wirklich kennst. Lieber weniger.\n"
+    "- Antworten auf Deutsch und kurz: sie muessen in den Kasten passen.\n"
+    "- Ankreuzfelder: 'x' als Text, wenn angekreuzt werden soll.\n"
+    "- Keine Erklaerung drumherum, kein Markdown.\n"
+    "- Mathe im Feldtext ohne LaTeX, mit normalen Zeichen: x², ½, √(2), ·, ≤."
+)
+CHAT_SYSTEM_IDA = (
+    CHAT_SYSTEM.split("Antworte IMMER")[0]
+    + "Antworte IMMER nur mit JSON in genau dieser Form:\n"
+    '{"antwort": "dein Text an ihn", "fills": [{"field": 0, "text": "..."}]}\n'
+    "Regeln:\n"
+    "- 'fills' nur, wenn er will, dass du etwas eintraegst/ausfuellst/weitermachst. Sonst leere Liste.\n"
+    + _PICK_RULES + "'antwort'.\n"
+    "- Nur Felder ausfuellen, zu denen du die Antwort wirklich kennst. Felder, in denen schon etwas steht, nicht.\n"
+    "- Feldtexte kurz, damit sie in den Kasten passen. Ankreuzfelder: 'x'.\n"
+    "- Soll er pruefen/kontrollieren: sag in 'antwort' klar, was stimmt und was falsch ist (mit Nummer/Aufgabe).\n"
+    "- 'antwort': Deutsch, locker per Du, kurz, ohne Floskeln, kein Markdown mit # oder **. Rechnungen mit kurzem Rechenweg.\n"
+    "- Mathe in 'antwort' als LaTeX: im Satz $...$, eigene Formelzeilen $$...$$ (Backslashes im JSON verdoppeln).\n"
+    "- Mathe in 'fills' ohne LaTeX, mit normalen Zeichen: x², ½, √(2), ·.\n"
+    "- Bist du dir nicht sicher, sag das statt zu raten."
+)
+
+
 def _parts_for(turn: dict[str, Any]) -> list[dict[str, Any]]:
     parts: list[dict[str, Any]] = []
     img = turn.get("image")
@@ -258,7 +296,8 @@ def _ask_sync(contents: list[dict[str, Any]], model: str, want_json: bool = Fals
         "contents": contents,
         "generationConfig": cfg,
     }
-    tries = [model] + ([FALLBACK_MODEL] if FALLBACK_MODEL and FALLBACK_MODEL != model else [])
+    tries = [model] + [x for x in (FALLBACK_MODEL, DEFAULT_MODEL) if x and x != model]
+    tries = list(dict.fromkeys(tries))
     last_err = "unknown"
     for mi, m in enumerate(tries):
         for attempt in range(3):
@@ -270,7 +309,8 @@ def _ask_sync(contents: list[dict[str, Any]], model: str, want_json: bool = Fals
                 if err.code in RETRY_STATUS and attempt < 2:
                     time.sleep(1.5 * (attempt + 1))
                     continue
-                if err.code in RETRY_STATUS and mi < len(tries) - 1:
+                # ueberlastet oder (404) von Google abgeschaltet: naechstes Modell
+                if (err.code in RETRY_STATUS or err.code == 404) and mi < len(tries) - 1:
                     break  # naechstes Modell
                 return {"ok": False, "error": "api", "detail": last_err, "status": err.code}
             except Exception as err:  # noqa: BLE001
@@ -292,6 +332,8 @@ async def ask(turns: list[dict[str, Any]], model: str | None = None, want_json: 
     """turns: [{role: 'user'|'model', text, image?}] - neuester Eintrag zuletzt.
     mode "chat": die Antwort ist JSON {antwort, fills} - die KI kann im Gespraech Felder ausfuellen."""
     system = CHAT_SYSTEM if mode == "chat" else (FILL_SYSTEM if want_json else SYSTEM)
+    if is_ida(model):
+        system = CHAT_SYSTEM_IDA if mode == "chat" else (FILL_SYSTEM_IDA if want_json else SYSTEM)
     want_json = want_json or mode == "chat"
     loop = asyncio.get_event_loop()
     if is_ida(model):
