@@ -1,4 +1,5 @@
 """WebSocket connection + presence management for the shared whiteboard."""
+import asyncio
 import itertools
 import time
 import uuid
@@ -41,6 +42,9 @@ def color_for(person_id: str | None) -> str | None:
     return PRESENCE_PALETTE[h % len(PRESENCE_PALETTE)]
 
 
+SEND_TIMEOUT = 4.0  # Sekunden pro Geraet und Nachricht
+
+
 class ConnectionManager:
     def __init__(self) -> None:
         self._clients: dict[WebSocket, ClientState] = {}
@@ -81,8 +85,14 @@ class ConnectionManager:
             if board_id and state.board_id != board_id:
                 continue
             try:
-                await ws.send_json(message)
+                # ein haengendes Geraet (schlechtes WLAN) darf die anderen nicht aufhalten
+                await asyncio.wait_for(ws.send_json(message), timeout=SEND_TIMEOUT)
             except Exception:
                 dead.append(ws)
         for ws in dead:
             self._clients.pop(ws, None)
+            # Verbindung schliessen: das Geraet verbindet sich neu und holt den fehlenden Stand
+            try:
+                await asyncio.wait_for(ws.close(code=1011), timeout=1.0)
+            except Exception:
+                pass

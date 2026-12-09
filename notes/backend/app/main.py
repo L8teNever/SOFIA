@@ -1302,6 +1302,19 @@ async def _kick_watchers_of(person_id: str) -> None:
 _SHOW_URL = re.compile(r"^/api/(sofia/file\?u=%2Fuploads%2F|media/|files/)[^\s]*$")
 
 
+# Eine feste Reihenfolge pro Blatt: Verteilen an die anderen, Speichern und Bestaetigung passieren
+# fuer jede Aenderung zusammen. Sonst koennen zwei gleichzeitige Aenderungen am selben Strich bei den
+# Geraeten in anderer Reihenfolge ankommen als in der Datenbank (jeder sieht dann etwas anderes).
+_room_locks: dict[str, asyncio.Lock] = {}
+
+
+def _room_lock(board_id: str) -> asyncio.Lock:
+    lock = _room_locks.get(board_id)
+    if lock is None:
+        lock = _room_locks[board_id] = asyncio.Lock()
+    return lock
+
+
 @app.websocket("/ws")
 async def websocket_endpoint(websocket: WebSocket) -> None:
     board_id = websocket.query_params.get("board") or ""
@@ -1335,27 +1348,29 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
         await manager.broadcast({"type": "board_reload"}, exclude=websocket, board_id=board_id)
     # Stand vor dem Laden lesen: kommt dazwischen etwas dazu, ist der gemerkte Stand hoechstens
     # zu alt (naechstes Mal wird alles geschickt) - nie zu neu
-    rev = await db.board_srev(board_id)
-    try:
-        have_rev = int(websocket.query_params.get("rev") or -1)
-    except ValueError:
-        have_rev = -1
-    unchanged = have_rev == rev
-    strokes = [] if unchanged else await db.load_all(board_id)
-    board = await db.get_board(board_id)
-    await websocket.send_json(
-        {
-            "type": "init",
-            "clientId": client.id,
-            "color": client.color,
-            "personId": person,
-            "role": client.role,
-            "board": board,
-            "strokes": strokes,
-            "rev": rev,
-            "unchanged": unchanged,
-        }
-    )
+    # unter der Blatt-Sperre: keine Aenderung kann zwischen Laden und Senden rutschen
+    async with _room_lock(board_id):
+        rev = await db.board_srev(board_id)
+        try:
+            have_rev = int(websocket.query_params.get("rev") or -1)
+        except ValueError:
+            have_rev = -1
+        unchanged = have_rev == rev
+        strokes = [] if unchanged else await db.load_all(board_id)
+        board = await db.get_board(board_id)
+        await websocket.send_json(
+            {
+                "type": "init",
+                "clientId": client.id,
+                "color": client.color,
+                "personId": person,
+                "role": client.role,
+                "board": board,
+                "strokes": strokes,
+                "rev": rev,
+                "unchanged": unchanged,
+            }
+        )
     await manager.broadcast(
         {"type": "presence_join", "id": client.id, "color": client.color},
         exclude=websocket,
@@ -1548,21 +1563,23 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
                 extra = msg.get("extra")
                 if entry is not None and extra is not None:
                     entry["extra"] = extra
-                # erst an die anderen Geraete, dann in die Datenbank (schnellere Live-Anzeige)
+                # erst an die anderen Geraete, dann in die Datenbank (schnellere Live-Anzeige) -
+                # zusammen unter der Blatt-Sperre, damit alle dieselbe Reihenfolge sehen
                 end_msg = {"type": "stroke_end", "id": client.id, "strokeId": stroke_id}
                 end_extra = extra if isinstance(extra, dict) else (entry.get("extra") if entry is not None else None)
                 if isinstance(end_extra, dict):
                     end_msg["extra"] = end_extra
-                await manager.broadcast(end_msg, exclude=websocket, board_id=room)
-                if entry is not None and len(entry["points"]) >= 1:
-                    entry["board_id"] = room
-                    rb, ra = await db.insert_stroke(entry, person)
-                    persist_changed = True
-                    if seq is not None:
-                        await websocket.send_json({"type": "ack", "seq": seq, "rb": rb, "ra": ra})
-                elif seq is not None:
-                    # Anfang des Strichs fehlt (Verbindung war weg): Geraet schickt ihn ganz
-                    await websocket.send_json({"type": "ack", "seq": seq, "missing": True})
+                async with _room_lock(room):
+                    await manager.broadcast(end_msg, exclude=websocket, board_id=room)
+                    if entry is not None and len(entry["points"]) >= 1:
+                        entry["board_id"] = room
+                        rb, ra = await db.insert_stroke(entry, person)
+                        persist_changed = True
+                        if seq is not None:
+                            await websocket.send_json({"type": "ack", "seq": seq, "rb": rb, "ra": ra})
+                    elif seq is not None:
+                        # Anfang des Strichs fehlt (Verbindung war weg): Geraet schickt ihn ganz
+                        await websocket.send_json({"type": "ack", "seq": seq, "missing": True})
 
             elif msg_type == "stroke_replace":
                 stroke_id = msg.get("strokeId")
@@ -1593,15 +1610,16 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
                     continue
                 if stroke and stroke.get("id"):
                     stroke["board_id"] = room
-                    await manager.broadcast(
-                        {"type": "stroke_move", "id": client.id, "stroke": stroke},
-                        exclude=websocket,
-                        board_id=room,
-                    )
-                    rb, ra = await db.insert_stroke(stroke, person)
-                    persist_changed = True
-                    if seq is not None:
-                        await websocket.send_json({"type": "ack", "seq": seq, "rb": rb, "ra": ra})
+                    async with _room_lock(room):
+                        await manager.broadcast(
+                            {"type": "stroke_move", "id": client.id, "stroke": stroke},
+                            exclude=websocket,
+                            board_id=room,
+                        )
+                        rb, ra = await db.insert_stroke(stroke, person)
+                        persist_changed = True
+                        if seq is not None:
+                            await websocket.send_json({"type": "ack", "seq": seq, "rb": rb, "ra": ra})
 
             elif msg_type == "stroke_abort":
                 stroke_id = msg.get("strokeId")
@@ -1623,15 +1641,16 @@ async def websocket_endpoint(websocket: WebSocket) -> None:
                     await websocket.send_json({"type": "board_reload"})
                 stroke_ids = allowed
                 if stroke_ids:
-                    await manager.broadcast(
-                        {"type": "erase", "id": client.id, "strokeIds": stroke_ids},
-                        exclude=websocket,
-                        board_id=room,
-                    )
-                    rb, ra = await db.delete_strokes(stroke_ids, person, room)
-                    persist_changed = True
-                    if seq is not None:
-                        await websocket.send_json({"type": "ack", "seq": seq, "rb": rb, "ra": ra})
+                    async with _room_lock(room):
+                        await manager.broadcast(
+                            {"type": "erase", "id": client.id, "strokeIds": stroke_ids},
+                            exclude=websocket,
+                            board_id=room,
+                        )
+                        rb, ra = await db.delete_strokes(stroke_ids, person, room)
+                        persist_changed = True
+                        if seq is not None:
+                            await websocket.send_json({"type": "ack", "seq": seq, "rb": rb, "ra": ra})
                 elif seq is not None:
                     await websocket.send_json({"type": "ack", "seq": seq})
 

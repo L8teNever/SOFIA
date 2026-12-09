@@ -5580,6 +5580,17 @@
     for (const op of pendingOps.values()) if (op.boardId === bid) return true;
     return false;
   }
+  // Hat dieses Geraet eine eigene, noch unbestaetigte Aenderung an diesem Strich? Dann ist eine
+  // fremde Aenderung, die jetzt ankommt, beim Server VOR unserer gelandet (feste Reihenfolge pro
+  // Blatt, Bestaetigung kommt vor spaeteren fremden Aenderungen) - unsere gewinnt, die fremde
+  // wird hier nicht angezeigt. So zeigen am Ende alle Geraete denselben Stand.
+  function pendingLocal(id) {
+    for (const op of pendingOps.values()) {
+      if (op.boardId !== currentBoardId) continue;
+      if (op.kind === "put" ? op.stroke && op.stroke.id === id : op.ids && op.ids.includes(id)) return true;
+    }
+    return false;
+  }
   let lastWsMsgAt = 0;
   let myClientId = null;
   let myColor = null;
@@ -6524,6 +6535,7 @@
         break;
       case "stroke_move": {
         const s = msg.stroke;
+        if (s && s.id && pendingLocal(s.id)) break; // aelter als unsere eigene Aenderung
         if (s && s.id) settleTextLive(s.id);
         if (s && s.id) {
           if (s.author ? s.author !== currentPersonId : !boardStrokes.has(s.id)) foreignIds.add(s.id);
@@ -6541,8 +6553,9 @@
         break;
       }
       case "erase":
-        for (const id of msg.strokeIds) settleTextLive(id);
         for (const id of msg.strokeIds) {
+          if (pendingLocal(id)) continue; // eigene, spaetere Aenderung gewinnt (siehe pendingLocal)
+          settleTextLive(id);
           boardStrokes.delete(id);
           remoteInProgress.delete(id);
         }
