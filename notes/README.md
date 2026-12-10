@@ -193,6 +193,7 @@ services:
       SOFIA_API_BASE: http://sofia-kulbarts:8000/api/v1
       SOFIA_TOKEN_FILE: /sofia-data/internal_service_token.txt
       SOFIA_ACT_AS: admin@example.com
+      NOTES_SOFIA_CLASSES: "1"   # nur diese Sofia-Klassen (IDs) duerfen Notes nutzen; leer = alle
     volumes:
       - /opt/stacks/sofia-kulbarts/data/internal_service_token.txt:/sofia-data/internal_service_token.txt:ro
     networks: [default, sofia]

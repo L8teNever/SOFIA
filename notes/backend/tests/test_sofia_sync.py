@@ -73,6 +73,22 @@ class SofiaSyncTests(unittest.TestCase):
         run(db.apply_sofia_sync(snapshot(with_moro=False)))
         self.assertIsNone(run(db.person_by_email("moro@gmx.de")))
 
+    def test_only_allowed_classes(self):
+        import os
+        snap = snapshot()
+        snap["users"].append({"id": 9, "email": "david@example.de", "display_name": "David", "role": "admin", "class_id": 2, "aliases": []})
+        run(db.apply_sofia_sync(snap))
+        self.assertIsNotNone(run(db.person_by_email("david@example.de")))
+        os.environ["NOTES_SOFIA_CLASSES"] = "1"
+        try:
+            run(db.apply_sofia_sync(snap))
+        finally:
+            del os.environ["NOTES_SOFIA_CLASSES"]
+        # andere Klasse: kein Zugang mehr, eigene Klasse und Super-Admin bleiben
+        self.assertIsNone(run(db.person_by_email("david@example.de")))
+        self.assertIsNotNone(run(db.person_by_email("moro@gmx.de")))
+        self.assertTrue(run(db.person_by_email("l8tenever@gmail.com"))["isAdmin"])
+
     def test_soft_colors(self):
         self.assertEqual(db._soft_color("#fff3e0"), "#fff3e0")
         bright = db._soft_color("#00ff00")

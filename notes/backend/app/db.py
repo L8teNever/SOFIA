@@ -13,6 +13,7 @@ admin can add further people afterwards.
 """
 import asyncio
 import json
+import os
 import random
 import sqlite3
 import time
@@ -1705,6 +1706,21 @@ def _remove_person_email_sync(person_id: str, email: str) -> None:
 SOFIA_ADMIN_ROLES = {"super_admin"}
 
 
+def _notes_classes() -> set[str] | None:
+    """Sofia-Klassen (IDs, kommagetrennt in NOTES_SOFIA_CLASSES), die Notes nutzen duerfen.
+    Leer = alle Klassen. Der Super-Admin darf immer."""
+    raw = os.environ.get("NOTES_SOFIA_CLASSES", "").strip()
+    if not raw:
+        return None
+    return {c.strip() for c in raw.split(",") if c.strip()}
+
+
+def _may_use_notes(u: dict[str, Any], classes: set[str] | None) -> bool:
+    if classes is None or str(u.get("role") or "") == "super_admin":
+        return True
+    return u.get("class_id") is not None and str(u.get("class_id")) in classes
+
+
 def _soft_color(hex_color: str | None) -> str:
     """Sofia-Fachfarben koennen kraeftig sein (#00ff00); Ordner-Kacheln brauchen eine
     helle Flaeche. Kraeftige Farben werden aufgehellt, Pastelltoene bleiben."""
@@ -1741,9 +1757,11 @@ def _apply_sofia_sync(snapshot: dict[str, Any]) -> dict[str, Any]:
     linked: set[str] = set()
     created_people = 0
     created_folders = 0
+    classes = _notes_classes()
     for u in users:
         uid = u.get("id")
-        if uid is None:
+        if uid is None or not _may_use_notes(u, classes):
+            # andere Klassen: kein Notes-Zugang (Person wird unten ausgeblendet)
             continue
         primary = str(u.get("email") or "").strip().lower()
         emails = [primary] + [str(a).strip().lower() for a in (u.get("aliases") or [])]
