@@ -1125,12 +1125,20 @@ function startCalPolling() {
     if (!document.getElementById('page-calendar')) { clearInterval(calPollInterval); calPollInterval = null; return; }
     if (document.hidden) return;
     let fresh;
+    const seq = calLoadSeq;
+    const where = calDisplayMode + '|' + monthKeysForCurrentMode().join(',');
     try { fresh = await _fetchCalEventsForMode(); }
     catch { return; }
     if (!fresh || !document.getElementById('page-calendar')) return;
+    // user turned the page meanwhile: this answer belongs to the old period
+    if (seq !== calLoadSeq || where !== calDisplayMode + '|' + monthKeysForCurrentMode().join(',')) return;
     if (JSON.stringify(fresh) !== JSON.stringify(calEvents)) {
       calEvents = fresh;
-      renderCal();
+      const sc = document.getElementById('cal-time-scroll');
+      const top = sc ? sc.scrollTop : null;
+      renderCal(0); // quiet: no fade of the whole grid
+      const sc2 = document.getElementById('cal-time-scroll');
+      if (sc2 && top != null) sc2.scrollTop = top;
     }
   }, 15000);
 }
@@ -1210,9 +1218,12 @@ function prefetchCalNeighbors() {
     keys.forEach(key => {
       if (Array.isArray(calPeriodCache.get(key)) || calPeriodCache.get(key) === null) return;
       calPeriodCache.set(key, null);
-      calFetchEvents(key).then(list => {
+      calFetchEvents(key).then(async list => {
         calPeriodCache.set(key, list || []);
         refreshOpenSwipePane(dir);
+        // only the greyed-out neighbour days change, and only if that month has events
+        if (!list || !list.length) return;
+        await calAfterSlide();
         if (calDisplayMode === 'month' && !calSwipeBusy && !calSwipeTrack && !calDayPickerEl && document.getElementById('cal-grid')) {
           renderCalGridOnly(false);
           renderCompactMonth();
@@ -1454,10 +1465,19 @@ async function _fetchCalEventsForMode() {
   return await fetchMonth(calMonthKey(calYear, calMonth));
 }
 
+// Each load gets a number; an answer for a period the user has already
+// left (quick taps on the arrows) is dropped instead of overwriting the
+// newer one, which made the events jump back and forth.
+let calLoadSeq = 0;
 async function loadCalEvents() {
-  try { calEvents = await _fetchCalEventsForMode(); }
-  catch { calEvents = []; }
+  const seq = ++calLoadSeq;
+  let list;
+  try { list = await _fetchCalEventsForMode(); }
+  catch { list = []; }
+  if (seq !== calLoadSeq) return false;
+  calEvents = list;
   prefetchCalNeighbors();
+  return true;
 }
 
 function setCalCategoryFilter(cat) {
@@ -1561,17 +1581,49 @@ async function navigatePeriod(dir, opts = {}) {
     calWeekAnchor = new Date(calYear, calMonth, Math.min(calWeekAnchor.getDate(), 28));
     if (calDisplayMode === 'month') selectedCalDate = null;
   }
-  await loadCalEvents();
-  renderCal(opts.fromSwipe ? 0 : dir);
-  if (keptHour != null) {
+  const paint = (d, hour) => {
+    renderCal(d);
+    if (hour != null) {
+      const sc = document.getElementById('cal-time-scroll');
+      if (sc) sc.scrollTop = hour;
+    }
+    if (calMiniOpen) {
+      calMiniYear = calYear;
+      calMiniMonth = calMonth;
+      renderCalMiniDrawer();
+    }
+  };
+  const slideDir = opts.fromSwipe ? 0 : dir;
+  // Period already in memory: draw it right away and only check the server
+  // afterwards. Waiting first, then sliding, then redrawing again was what
+  // made the events flicker on every page turn.
+  const cached = !opts.fromSwipe && monthKeysForCurrentMode().every(k => Array.isArray(calPeriodCache.get(k)));
+  if (cached) {
+    calEvents = cachedEventsForCurrentMode();
+    calMarkSlide(slideDir);
+    paint(slideDir, keptHour);
+    const before = JSON.stringify(calEvents);
+    if (!(await loadCalEvents())) return;
+    if (JSON.stringify(calEvents) === before) return;
+    await calAfterSlide();
     const sc = document.getElementById('cal-time-scroll');
-    if (sc) sc.scrollTop = keptHour;
+    paint(0, sc ? sc.scrollTop : null);
+    return;
   }
-  if (calMiniOpen) {
-    calMiniYear = calYear;
-    calMiniMonth = calMonth;
-    renderCalMiniDrawer();
-  }
+  if (!(await loadCalEvents())) return;
+  calMarkSlide(slideDir);
+  paint(slideDir, keptHour);
+}
+
+// While the month grid slides in, redrawing it would make the events blink;
+// late updates wait until the slide is over.
+let calSlideUntil = 0;
+function calMarkSlide(dir) {
+  if (dir) calSlideUntil = Date.now() + 280;
+}
+function calAfterSlide() {
+  const wait = calSlideUntil - Date.now();
+  return wait > 0 ? new Promise(r => setTimeout(r, wait)) : Promise.resolve();
 }
 
 function renderCal(dir) {
@@ -2021,7 +2073,16 @@ function monthEventListHtml() {
 function paintMonthEventList(list, countEl, built) {
   if (!list) return;
   if (countEl) countEl.textContent = built.count;
+  // Same cards as already shown: leave them alone, otherwise every refresh
+  // replays the fade-in and the events blink.
+  if (list._calHtml === built.html && list.innerHTML) return;
+  const period = calDisplayMode + '|' + calYear + '-' + calMonth + '|' + localDateStr(calWeekAnchor);
+  const samePeriod = list._calPeriod === period;
+  list._calHtml = built.html;
+  list._calPeriod = period;
   list.innerHTML = built.html;
+  // fade-in only when a new period comes in, not when data of this one changes
+  if (samePeriod) list.querySelectorAll('.list-card-enter').forEach(n => n.classList.remove('list-card-enter'));
 }
 function renderMonthEventList(opts) {
   const built = monthEventListHtml();
