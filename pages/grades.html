@@ -191,31 +191,62 @@ function openGradeSheet(editGrade) {
   const subOpts = gradeSubjects.map(s => `<option value="${s.id}"${editGrade && s.id === editGrade.subject_id ? ' selected' : ''}>${escapeHtml(s.name)}</option>`).join('');
   const weightType = editGrade ? (editGrade.weight_type || 'exam') : 'exam';
 
+  const types = [
+    { v: 'exam', label: 'Klassenarbeit', icon: 'file-pen-line' },
+    { v: 'quiz', label: 'Kurztest', icon: 'timer' },
+    { v: 'oral', label: 'Mündlich', icon: 'message-circle' },
+  ];
+  const v0 = editGrade ? formatGradeValue(editGrade.value) : '';
   openSheet(`
-    <div class="sheet-title" style="font-size:1.25rem;font-weight:800;color:#1c1b1f;margin-bottom:16px;">${editGrade ? 'Note bearbeiten' : 'Note eintragen'}</div>
+    <div class="sheet-title" style="margin-bottom:14px;">${editGrade ? 'Note bearbeiten' : 'Note eintragen'}</div>
 
-    <label style="font-size:0.78rem;font-weight:700;color:#6750a4;display:block;margin-bottom:4px;margin-left:4px;">Fach:</label>
+    <div class="gf-grade-card">
+      <input class="gf-grade-input" id="g-value" type="text" inputmode="text" autocomplete="off" autocapitalize="off" spellcheck="false"
+        placeholder="Note" value="${v0}" oninput="previewGradeInput(this.value)">
+      <div class="gf-grade-side">
+        <div id="g-value-preview" class="gf-grade-preview">${editGrade ? '= ' + v0 : ''}</div>
+        <div class="gf-grade-help">z. B. 2 · 3- · 2+ · 2-3 · 2,5</div>
+      </div>
+    </div>
+
+    <div class="sf-label">Fach</div>
     <select class="m3-select" id="g-subject">${subOpts}</select>
 
-    <label style="font-size:0.78rem;font-weight:700;color:#6750a4;display:block;margin-bottom:4px;margin-left:4px;">Notenart:</label>
-    <select class="m3-select" id="g-weight-type">
-      <option value="exam"${weightType === 'exam' ? ' selected' : ''}>Klassenarbeit (Schriftlich)</option>
-      <option value="quiz"${weightType === 'quiz' ? ' selected' : ''}>Kurztest (alle zusammen zählen wie eine Klassenarbeit)</option>
-      <option value="oral"${weightType === 'oral' ? ' selected' : ''}>Mündlich / Sonstige Mitarbeit</option>
-    </select>
+    <div class="sf-label">Art</div>
+    <input type="hidden" id="g-weight-type" value="${weightType}">
+    <div class="sf-seg" id="g-type-seg">
+      ${types.map(t => `<button type="button" class="${t.v === weightType ? 'on' : ''}" data-v="${t.v}" onclick="pickGradeType('${t.v}')"><i data-lucide="${t.icon}"></i><span>${t.label}</span></button>`).join('')}
+    </div>
+    <div class="sf-hint" id="g-type-hint">${gradeTypeHint(weightType)}</div>
 
-    <label style="font-size:0.78rem;font-weight:700;color:#6750a4;display:block;margin-bottom:4px;margin-left:4px;">Note:</label>
-    <input class="m3-input" id="g-value" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="z. B. 2, 3-, 2+, 2-3 oder 2,5" value="${editGrade ? formatGradeValue(editGrade.value) : ''}" oninput="previewGradeInput(this.value)">
-    <div id="g-value-preview" style="font-size:0.8rem;font-weight:600;color:#49454f;margin:-6px 0 10px 6px;min-height:1em;">${editGrade ? '= ' + formatGradeValue(editGrade.value) : ''}</div>
-
-    <label style="font-size:0.78rem;font-weight:700;color:#6750a4;display:block;margin-bottom:4px;margin-left:4px;">Bezeichnung:</label>
-    <input class="m3-input" id="g-label" placeholder="z. B. 2. Klassenarbeit, Referat, Vokabeltest..." value="${editGrade ? escapeHtml(editGrade.label || '') : ''}">
-
-    <label style="font-size:0.78rem;font-weight:700;color:#6750a4;display:block;margin-bottom:4px;margin-left:4px;">Datum:</label>
-    <input class="m3-input" id="g-date" type="date" value="${editGrade ? (editGrade.date || '') : localDateStr()}">
+    <div class="sf-label">Details</div>
+    <div class="sf-card">
+      <div class="sf-row">
+        <div class="sf-row-label"><i data-lucide="tag"></i></div>
+        <input class="sf-row-input" id="g-label" placeholder="Bezeichnung, z. B. 2. Klassenarbeit" value="${editGrade ? escapeHtml(editGrade.label || '') : ''}">
+      </div>
+      <div class="sf-row">
+        <div class="sf-row-label"><i data-lucide="calendar"></i><span>Datum</span></div>
+        <div class="sf-row-ctl"><input id="g-date" type="date" value="${editGrade ? (editGrade.date || '') : localDateStr()}"></div>
+      </div>
+    </div>
 
     ${sheetActions({ saveAction: 'saveGrade()' })}
   `);
+  if (!editGrade && window.matchMedia('(pointer: fine)').matches) document.getElementById('g-value')?.focus();
+}
+
+function gradeTypeHint(v) {
+  if (v === 'quiz') return 'Alle Kurztests zusammen zählen wie eine Klassenarbeit.';
+  if (v === 'oral') return 'Mündliche Noten und sonstige Mitarbeit.';
+  return 'Schriftliche Klassenarbeit.';
+}
+function pickGradeType(v) {
+  const input = document.getElementById('g-weight-type');
+  if (input) input.value = v;
+  document.querySelectorAll('#g-type-seg button').forEach(b => b.classList.toggle('on', b.dataset.v === v));
+  const hint = document.getElementById('g-type-hint');
+  if (hint) hint.textContent = gradeTypeHint(v);
 }
 
 function openGradeMenu(btn, gradeId) {
@@ -254,7 +285,7 @@ function previewGradeInput(raw) {
   if (!String(raw || '').trim()) { el.textContent = ''; el.style.color = '#49454f'; return; }
   if (isNaN(v)) { el.textContent = 'Keine gültige Note'; el.style.color = '#ba1a1a'; return; }
   el.textContent = '= ' + formatGradeValue(v);
-  el.style.color = '#49454f';
+  el.style.color = '#1c1b1f';
 }
 
 async function saveGrade() {
@@ -298,34 +329,61 @@ function openGradeWeightingSheet() {
   const firstId = gradeSubjects[0].id;
   const initialWeighting = getSubjectWeighting(firstId);
 
+  const ew = Math.round(initialWeighting.exam_weight);
   openSheet(`
-    <div class="sheet-title" style="font-size:1.25rem;font-weight:800;color:#1c1b1f;margin-bottom:12px;">Notenspiegel & Gewichtung</div>
-    
-    <div style="background:#ede7f6;color:#21005d;padding:12px 14px;border-radius:16px;font-size:0.82rem;line-height:1.45;margin-bottom:16px;display:flex;align-items:flex-start;gap:10px;">
-      <i data-lucide="users" style="width:18px;height:18px;flex-shrink:0;margin-top:2px;"></i>
-      <span><b>Klassenweit einheitlich:</b> Einstellungen für ein Fach gelten automatisch für alle Mitschüler aus deiner Klasse.</span>
+    <div class="sheet-title" style="margin-bottom:6px;">Gewichtung</div>
+    <div class="sf-hint" style="margin:0 4px 4px;display:flex;align-items:center;gap:6px;">
+      <i data-lucide="users" style="width:14px;height:14px;flex-shrink:0;"></i>Gilt für alle in deiner Klasse.
     </div>
 
-    <label style="font-size:0.78rem;font-weight:700;color:#6750a4;display:block;margin-bottom:4px;margin-left:4px;">Fach auswählen:</label>
+    <div class="sf-label">Fach</div>
     <select class="m3-select" id="gw-subject" onchange="onWeightingSubjectChange()">${subOpts}</select>
 
-    <div style="background:#ffffff;border-radius:18px;padding:14px;border:1px solid rgba(103,80,164,0.15);margin:14px 0;">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-        <span style="font-weight:700;font-size:0.88rem;color:#ba1a1a;">Klassenarbeiten & Kurztests:</span>
-        <span id="gw-exam-label" style="font-weight:800;font-size:1rem;color:#ba1a1a;">${Math.round(initialWeighting.exam_weight)} %</span>
+    <div class="sf-label">Verteilung</div>
+    <div class="sf-card" style="padding:14px;">
+      <div class="gw-split">
+        <div class="gw-split-part" style="color:#ba1a1a;">
+          <div class="gw-split-num" id="gw-exam-label">${ew} %</div>
+          <div class="gw-split-txt">Schriftlich</div>
+        </div>
+        <div class="gw-split-part" style="color:#006399;text-align:right;">
+          <div class="gw-split-num" id="gw-oral-label">${100 - ew} %</div>
+          <div class="gw-split-txt">Mündlich</div>
+        </div>
       </div>
-      <input type="range" id="gw-slider" min="10" max="90" step="5" value="${Math.round(initialWeighting.exam_weight)}" oninput="syncWeightingSlider(this.value)" style="width:100%;accent-color:#6750a4;cursor:pointer;">
-      <div style="display:flex;justify-content:space-between;align-items:center;margin-top:8px;">
-        <span style="font-weight:700;font-size:0.88rem;color:#006399;">Mündlich / Sonstige:</span>
-        <span id="gw-oral-label" style="font-weight:800;font-size:1rem;color:#006399;">${Math.round(initialWeighting.oral_weight)} %</span>
+      <input type="range" id="gw-slider" class="gw-slider" min="10" max="90" step="5" value="${ew}" oninput="syncWeightingSlider(this.value)">
+      <div class="gw-presets">
+        ${[50, 60, 70].map(p => `<button type="button" onclick="setWeightingPreset(${p})">${p} / ${100 - p}</button>`).join('')}
       </div>
     </div>
 
-    <label style="font-size:0.78rem;font-weight:700;color:#6750a4;display:block;margin-bottom:4px;margin-left:4px;">Geplante Klassenarbeiten im Halbjahr:</label>
-    <input class="m3-input" id="gw-planned" type="number" min="1" max="10" value="${initialWeighting.planned_exams || 2}" placeholder="Anzahl z. B. 2 oder 3">
+    <div class="sf-label">Halbjahr</div>
+    <div class="sf-card">
+      <div class="sf-row">
+        <div class="sf-row-label"><i data-lucide="file-pen-line"></i><span>Klassenarbeiten</span></div>
+        <div class="gw-stepper">
+          <button type="button" onclick="stepPlannedExams(-1)" aria-label="weniger"><i data-lucide="minus"></i></button>
+          <input id="gw-planned" type="number" min="1" max="10" value="${initialWeighting.planned_exams || 2}" inputmode="numeric">
+          <button type="button" onclick="stepPlannedExams(1)" aria-label="mehr"><i data-lucide="plus"></i></button>
+        </div>
+      </div>
+    </div>
 
     ${sheetActions({ saveLabel: 'Für Klasse speichern', saveAction: 'saveGradeWeighting()' })}
   `);
+}
+
+function setWeightingPreset(p) {
+  const slider = document.getElementById('gw-slider');
+  if (!slider) return;
+  slider.value = p;
+  syncWeightingSlider(p);
+}
+function stepPlannedExams(d) {
+  const el = document.getElementById('gw-planned');
+  if (!el) return;
+  const n = Math.min(10, Math.max(1, (parseInt(el.value, 10) || 2) + d));
+  el.value = n;
 }
 
 function syncWeightingSlider(val) {
@@ -333,6 +391,8 @@ function syncWeightingSlider(val) {
   const oralW = 100 - examW;
   document.getElementById('gw-exam-label').textContent = `${examW} %`;
   document.getElementById('gw-oral-label').textContent = `${oralW} %`;
+  const sl = document.getElementById('gw-slider');
+  if (sl) sl.style.setProperty('--fill', ((examW - 10) / 80 * 100) + '%');
 }
 
 function onWeightingSubjectChange() {

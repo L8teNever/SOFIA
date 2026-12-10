@@ -975,6 +975,51 @@ html.dark #bottom-sheet-scrim,
 html.dark #modal-scrim,
 html.dark #m3-picker-scrim { background: rgba(0,0,0,0.65); }
 
+/* ---- Formular-Bausteine fuer Sheets (Noten, spaeter weitere) ---- */
+.sf-label { font-size: 0.72rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #6750a4; margin: 18px 4px 8px; }
+.sf-hint { font-size: 0.76rem; color: #6b6773; margin: 8px 4px 0; }
+.sf-card { background: #f7f2fa; border: 1px solid rgba(103,80,164,0.10); border-radius: 18px; overflow: hidden; }
+.sf-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 54px; padding: 4px 14px; box-sizing: border-box; }
+.sf-row + .sf-row { border-top: 1px solid rgba(0,0,0,0.06); }
+.sf-row-label { display: flex; align-items: center; gap: 12px; font-size: 0.92rem; font-weight: 600; color: #1c1b1f; flex-shrink: 0; }
+.sf-row-label svg, .sf-row-label i { width: 18px; height: 18px; color: #6750a4; flex-shrink: 0; }
+.sf-row-input { flex: 1; min-width: 0; border: none; outline: none; background: transparent; font: inherit; font-size: 0.95rem; color: #1c1b1f; padding: 12px 0; }
+.sf-row-input::placeholder { color: #8b8794; }
+.sf-row-ctl { flex-shrink: 0; }
+.sf-row-ctl .m3-dt-trigger { width: auto; margin: 0; padding: 8px 12px; background: #fff; border-radius: 12px; border: 1px solid rgba(0,0,0,0.08); font-size: 0.88rem; }
+.sf-row-ctl .m3-dt-trigger-icon, .sf-row-ctl .m3-dt-trigger-chev { display: none; }
+.sf-row-ctl .m3-dt-trigger-left { gap: 0; }
+.sf-seg { display: flex; gap: 4px; background: rgba(103,80,164,0.08); padding: 4px; border-radius: 14px; }
+.sf-seg button {
+  flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 4px; border: none; background: transparent;
+  border-radius: 11px; padding: 9px 4px; font: inherit; font-size: 0.8rem; font-weight: 600; color: #49454f; cursor: pointer; white-space: nowrap;
+}
+.sf-seg button svg, .sf-seg button i { width: 18px; height: 18px; }
+.sf-seg button.on { background: #fff; color: #6750a4; box-shadow: 0 1px 3px rgba(0,0,0,0.12); }
+
+.gf-grade-card { display: flex; align-items: center; gap: 14px; background: #f7f2fa; border: 1px solid rgba(103,80,164,0.10); border-radius: 18px; padding: 12px 16px; }
+.gf-grade-input {
+  width: 96px; flex-shrink: 0; box-sizing: border-box; border: none; outline: none; background: #fff; border-radius: 14px;
+  font: inherit; font-size: 1.9rem; font-weight: 800; color: #1c1b1f; text-align: center; padding: 8px 4px; border: 1.5px solid rgba(0,0,0,0.08);
+}
+.gf-grade-input:focus { border-color: #6750a4; }
+.gf-grade-input::placeholder { color: #b5b0bd; font-size: 1.1rem; font-weight: 700; }
+.gf-grade-side { min-width: 0; }
+.gf-grade-preview { font-size: 1.05rem; font-weight: 800; min-height: 1.3em; }
+.gf-grade-help { font-size: 0.76rem; color: #6b6773; margin-top: 2px; }
+
+.gw-split { display: flex; justify-content: space-between; margin-bottom: 10px; }
+.gw-split-num { font-size: 1.6rem; font-weight: 800; line-height: 1.1; }
+.gw-split-txt { font-size: 0.78rem; font-weight: 600; opacity: 0.85; }
+.gw-slider { width: 100%; accent-color: #6750a4; cursor: pointer; margin: 4px 0 10px; }
+.gw-presets { display: flex; gap: 8px; }
+.gw-presets button { flex: 1; border: 1px solid rgba(0,0,0,0.1); background: #fff; border-radius: 999px; padding: 7px 0; font: inherit; font-size: 0.8rem; font-weight: 600; color: #49454f; cursor: pointer; }
+.gw-stepper { display: flex; align-items: center; gap: 6px; }
+.gw-stepper button { width: 34px; height: 34px; border-radius: 50%; border: 1px solid rgba(0,0,0,0.1); background: #fff; cursor: pointer; display: flex; align-items: center; justify-content: center; color: #6750a4; padding: 0; }
+.gw-stepper button svg, .gw-stepper button i { width: 16px; height: 16px; }
+.gw-stepper input { width: 40px; text-align: center; border: none; background: transparent; font: inherit; font-size: 1.05rem; font-weight: 700; color: #1c1b1f; -moz-appearance: textfield; }
+.gw-stepper input::-webkit-outer-spin-button, .gw-stepper input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+
 /* Design-Auswahl in den Einstellungen */
 .theme-seg { display: flex; gap: 6px; background: rgba(0,0,0,0.05); border-radius: 16px; padding: 4px; margin-top: 14px; }
 .theme-seg button { flex: 1; border: none; background: transparent; color: inherit; font: inherit; font-size: 0.82rem; font-weight: 600; padding: 10px 6px; border-radius: 12px; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 6px; }
