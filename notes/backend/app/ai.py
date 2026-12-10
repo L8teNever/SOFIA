@@ -234,11 +234,14 @@ CHAT_SYSTEM = (
     "um gut zu antworten (er spricht z. B. von Seite 12, der Aufgabe von vorhin oder einer Seite davor), antworte NUR mit "
     "{\"antwort\": \"\", \"seiten\": [12]} (Seitennummern ab 1, hoechstens 2). Du bekommst sie dann als Bild und antwortest danach normal. "
     "'fills'/'neu' gelten immer nur fuer die offene Seite.\n"
-    "- Kopieren/Verschieben: Steht eine Liste 'Objekte' dabei (im Bild blau gestrichelt mit Buchstaben A, B, ...), "
-    "kannst du Sachen kopieren oder verschieben, wenn er das will: \"aktionen\": [{\"tun\": \"kopieren\" oder \"verschieben\", "
-    "\"objekte\": [\"A\", \"C\"], und EINE Zielangabe}]. Ziel: \"unter\": \"B\" (direkt unter Objekt B), \"neben\": \"B\" (rechts daneben), "
-    "\"seite\": 5 (auf eine andere Heftseite, gleiche Stelle) oder \"pos\": [y, x] (neue linke obere Ecke in 0-1000; mit \"seite\" auf jener Seite). "
-    "Kopieren ohne Ziel = direkt darunter. Mehrere Objekte wandern zusammen. Sonst 'aktionen' weglassen. Sag in 'antwort' kurz, was du gemacht hast."
+    "- Aktionen (nur wenn er es will, sonst weglassen): \"aktionen\": [ ... ], laufen der Reihe nach; Seitennummern ab 1 und jeweils NACH den vorherigen Aktionen:\n"
+    "  {\"tun\": \"schreiben\", \"text\": \"...\", Ziel} - Text als Textfeld aufs Blatt (z. B. deine Antwort oder einen Teil davon; ohne LaTeX, Zeichen wie x², ½, √).\n"
+    "  {\"tun\": \"kopieren\" oder \"verschieben\", \"objekte\": [\"A\", \"C\"], Ziel} - Objekte aus der Liste 'Objekte' (im Bild blau mit Buchstaben). Kopieren ohne Ziel = direkt darunter.\n"
+    "  {\"tun\": \"seite_neu\", \"nach\": 5, \"papier\": \"kariert|liniert|gepunktet|blanko\", \"anzahl\": 1} - neue Seite(n) hinter Seite 5 (0 = ganz vorne, ohne 'nach' hinter der offenen).\n"
+    "  {\"tun\": \"board_neu\", \"nach\": 5} - neues unendliches Board als Seite hinter Seite 5.\n"
+    "  {\"tun\": \"seite_verschieben\", \"seite\": 7, \"nach\": 2} - Seite 7 hinter Seite 2 stellen (0 = ganz nach vorne).\n"
+    "  Ziel (genau eins): \"unter\": \"B\" | \"neben\": \"B\" (Objekt aus der Liste) | \"seite\": 5 (andere Heftseite) | \"pos\": [y, x] (linke obere Ecke in 0-1000; ohne 'seite' im Bild der offenen Seite, mit 'seite' auf jener Seite).\n"
+    "  Will er etwas an Objekten machen und es gibt keine Objekt-Liste, antworte NUR mit {\"antwort\": \"\", \"objekte_noetig\": true}. Sag in 'antwort' kurz, was du gemacht hast."
 )
 
 
@@ -280,11 +283,14 @@ CHAT_SYSTEM_IDA = (
     "- Andere Seiten des Hefts: Im [Kontext] steht, welche Seite offen ist und wie viele es gibt. Brauchst du eine andere Seite "
     "(er spricht z. B. von Seite 12 oder einer Aufgabe von vorher), antworte NUR mit {\"antwort\": \"\", \"seiten\": [12]} "
     "(Seitennummern ab 1, hoechstens 2). Du bekommst sie dann als Bild. 'fills' gelten nur fuer die offene Seite.\n"
-    "- Kopieren/Verschieben: Steht eine Liste 'Objekte' dabei (im Bild blau gestrichelt mit Buchstaben A, B, ...), "
-    "kannst du Sachen kopieren oder verschieben, wenn er das will: \"aktionen\": [{\"tun\": \"kopieren\" oder \"verschieben\", "
-    "\"objekte\": [\"A\", \"C\"], und EINE Zielangabe}]. Ziel: \"unter\": \"B\" (direkt unter Objekt B), \"neben\": \"B\" (rechts daneben), "
-    "\"seite\": 5 (auf eine andere Heftseite, gleiche Stelle) oder \"pos\": [y, x] (neue linke obere Ecke in 0-1000; mit \"seite\" auf jener Seite). "
-    "Kopieren ohne Ziel = direkt darunter. Mehrere Objekte wandern zusammen. Sonst 'aktionen' weglassen. Sag in 'antwort' kurz, was du gemacht hast."
+    "- Aktionen (nur wenn er es will, sonst weglassen): \"aktionen\": [ ... ], laufen der Reihe nach; Seitennummern ab 1 und jeweils NACH den vorherigen Aktionen:\n"
+    "  {\"tun\": \"schreiben\", \"text\": \"...\", Ziel} - Text als Textfeld aufs Blatt (z. B. deine Antwort oder einen Teil davon; ohne LaTeX, Zeichen wie x², ½, √).\n"
+    "  {\"tun\": \"kopieren\" oder \"verschieben\", \"objekte\": [\"A\", \"C\"], Ziel} - Objekte aus der Liste 'Objekte' (im Bild blau mit Buchstaben). Kopieren ohne Ziel = direkt darunter.\n"
+    "  {\"tun\": \"seite_neu\", \"nach\": 5, \"papier\": \"kariert|liniert|gepunktet|blanko\", \"anzahl\": 1} - neue Seite(n) hinter Seite 5 (0 = ganz vorne, ohne 'nach' hinter der offenen).\n"
+    "  {\"tun\": \"board_neu\", \"nach\": 5} - neues unendliches Board als Seite hinter Seite 5.\n"
+    "  {\"tun\": \"seite_verschieben\", \"seite\": 7, \"nach\": 2} - Seite 7 hinter Seite 2 stellen (0 = ganz nach vorne).\n"
+    "  Ziel (genau eins): \"unter\": \"B\" | \"neben\": \"B\" (Objekt aus der Liste) | \"seite\": 5 (andere Heftseite) | \"pos\": [y, x] (linke obere Ecke in 0-1000; ohne 'seite' im Bild der offenen Seite, mit 'seite' auf jener Seite).\n"
+    "  Will er etwas an Objekten machen und es gibt keine Objekt-Liste, antworte NUR mit {\"antwort\": \"\", \"objekte_noetig\": true}. Sag in 'antwort' kurz, was du gemacht hast."
 )
 
 

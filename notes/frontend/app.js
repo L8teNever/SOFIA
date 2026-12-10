@@ -22342,8 +22342,23 @@
       lines.push("Offene Seite: " + (pi + 1) + " von " + n + (pg.mediaId ? " (Arbeitsblatt/PDF-Seite)" : " (Heftseite)"));
     } else if (boardEditId) {
       chips.push({ icon: "dashboard", text: "Board" });
-      lines.push("Offen: eine freie Board-Seite (unendliche Flaeche)");
+      const bi = notebook ? notebook.pages.findIndex((p) => p.id === boardEditId || p.boardOf === boardEditId) : -1;
+      lines.push("Offen: ein unendliches Board" + (bi >= 0 ? " (Seite " + (bi + 1) + " im Heft)" : "") + " - keine festen Seiten, 'seite' bei Aktionen gilt hier nicht");
     }
+    // Ueberblick ueber das ganze Heft: welche Seite ist was (zusammengefasst)
+    if (notebook && notebook.pages.length) {
+      const kind = (p) => (p.board || p.boardOf ? "Board" : p.mediaId ? "Arbeitsblatt/PDF" : { graph: "kariert", lines: "liniert", dots: "gepunktet", blank: "blanko" }[p.paper] || "Heftseite");
+      const runs = [];
+      notebook.pages.forEach((p, i) => {
+        const k = kind(p);
+        const last = runs[runs.length - 1];
+        if (last && last.k === k && last.to === i - 1) last.to = i;
+        else runs.push({ k, from: i, to: i });
+      });
+      const parts = runs.map((r) => (r.from === r.to ? r.from + 1 : r.from + 1 + "-" + (r.to + 1)) + " " + r.k);
+      lines.push("Seiten im Heft (" + notebook.pages.length + "): " + parts.slice(0, 40).join(", ") + (parts.length > 40 ? ", ..." : ""));
+    }
+    if (viewOnly || myRole === "view") lines.push("Nur ansehen: er darf hier nichts aendern - keine 'fills', 'neu' oder 'aktionen'.");
     if (hwBoard) {
       const subj = hwBoard.subject || "Aufgabe";
       chips.push({ icon: "school", text: subj + (hwBoard.due ? " · " + hwDueLabel(hwBoard.due) : "") });
@@ -22829,7 +22844,7 @@
   }
 
   // nur wenn er etwas bewegen/kopieren will, bekommt die KI die Objekte (sonst stoeren die Rahmen im Bild)
-  const AI_MOVE_RE = /(verschieb|schieb|kopier|dupliz|einf(ü|ue)g|f(ü|ue)g\S* .*ein|beweg|r(ü|ue)ber|r(ü|ue)nter|r(ü|ue)berschieb|nach (oben|unten|links|rechts)|setz\S* .*(nach|auf|unter|neben)|pack\S* .*(nach|auf|unter|neben)|tu\S* .*(nach|auf|unter|neben)|auf seite \d+|copy|move)/i;
+  const AI_MOVE_RE = /(schreib\S* .*(unter|neben|auf seite|dahin|hin)|platzier|leg\S* .*(unter|neben)|neue seite|neues board|seite \d+ .*(nach|vor|hinter)|verschieb|schieb|kopier|dupliz|einf(ü|ue)g|f(ü|ue)g\S* .*ein|beweg|r(ü|ue)ber|r(ü|ue)nter|r(ü|ue)berschieb|nach (oben|unten|links|rechts)|setz\S* .*(nach|auf|unter|neben)|pack\S* .*(nach|auf|unter|neben)|tu\S* .*(nach|auf|unter|neben)|auf seite \d+|copy|move)/i;
   async function aiSend(question) {
     const q = String(question == null ? (aiInput ? aiInput.value : "") : question).trim();
     if (!q || aiBusy) return;
@@ -22972,13 +22987,13 @@
       let shown = answer;
       if (lines) shown = (answer ? answer + "\n\n" : "") + aiFillSummary(lines);
       // Kopieren/Verschieben: sofort ausfuehren, im Chat mit "Rueckgaengig"
-      const ran = pack && pack.objects && pack.objects.length && got && Array.isArray(got.aktionen) && got.aktionen.length ? aiRunActions(got.aktionen, pack) : null;
+      const ran = canEdit && got && Array.isArray(got.aktionen) && got.aktionen.length ? aiRunActions(got.aktionen, pack) : null;
       const askedActs = got && Array.isArray(got.aktionen) && got.aktionen.length > 0;
       if (askedActs && !(ran && ran.done.length)) {
         // die KI meldet "erledigt", passiert ist aber nichts: ehrlich sagen
         shown =
           "Das konnte ich leider nicht ausführen" +
-          (ran && ran.skipped.length ? " (" + ran.skipped.join("; ") + ")" : pack && pack.objects && pack.objects.length ? "" : " – ich habe die Sachen auf dieser Seite nicht zu fassen bekommen") +
+          (ran && ran.skipped.length ? " (" + ran.skipped.join("; ") + ")" : !canEdit ? " – hier darfst du nur ansehen" : "") +
           ". Markier es sonst mit dem Lasso und frag nochmal.";
       } else if (ran && ran.done.length) {
         shown = (shown ? shown + "\n\n" : "") + ran.done.join("\n") + (ran.skipped.length ? "\nNicht gemacht: " + ran.skipped.join("; ") : "");
@@ -23403,22 +23418,166 @@
     out.sort((p, q) => p.b.minY - q.b.minY || p.b.minX - q.b.minX);
     return out.slice(0, 40).map((o, i) => Object.assign(o, { key: aiObjKey(i) }));
   }
-  // {tun, objekte, seite?, pos?, unter?, neben?} ausfuehren; ein Rueckgaengig-Schritt je Aktion
+  // Aktionen der KI ausfuehren - der Reihe nach, Seitennummern gelten jeweils nach den vorherigen:
+  //  kopieren/verschieben {objekte, seite?|pos?|unter?|neben?}, schreiben {text, seite?|pos?|unter?|neben?},
+  //  seite_neu {nach?, papier?, anzahl?}, board_neu {nach?}, seite_verschieben {seite, nach}
+  const AI_PAPER = { kariert: "graph", karo: "graph", graph: "graph", liniert: "lines", linien: "lines", lines: "lines", punkte: "dots", gepunktet: "dots", dots: "dots", blanko: "blank", leer: "blank", weiss: "blank", blank: "blank" };
   function aiRunActions(acts, pack) {
     const done = [];
     const skipped = [];
     const undoActs = [];
-    const objs = new Map((pack.objects || []).map((o) => [o.key, o]));
-    const rects = notebook && !boardEditId ? pageRects(notebook) : null;
-    const pageOf = (b) => {
+    const objs = new Map(((pack && pack.objects) || []).map((o) => [o.key, o]));
+    const book = () => (notebook && !boardEditId ? pageRects(notebook) : null);
+    const pageOf = (rects, b) => {
       if (!rects) return null;
       const cy = (b.minY + b.maxY) / 2;
       const cx = (b.minX + b.maxX) / 2;
       return rects.find((r) => cx >= r.x && cx <= r.x + r.w && cy >= r.y && cy <= r.y + r.h) || null;
     };
-    for (const a of Array.isArray(acts) ? acts.slice(0, 10) : []) {
+    const ref = (k) => objs.get(String(k || "").trim().toUpperCase());
+    const curPage = () => (window.sofiaCurrentPage ? window.sofiaCurrentPage() : 0);
+    // Ziel (linke obere Ecke) fuer etwas der Groesse W x H; src = Quellbereich (oder null)
+    function target(a, W, H, U, fallback, label) {
+      const rects = book();
+      const src = U ? pageOf(rects, U) : rects ? rects[curPage()] : null;
+      const seite = parseInt(a.seite, 10);
+      const pos = Array.isArray(a.pos) && a.pos.length >= 2 && a.pos.every((v) => Number.isFinite(Number(v))) ? a.pos.map(Number) : null;
+      let dest = src;
+      let tx = null;
+      let ty = null;
+      if (Number.isFinite(seite) && !rects) {
+        // im Board gibt es keine Heftseiten - Seitenangabe ignorieren
+      } else if (rects && Number.isFinite(seite) && (seite < 1 || seite > rects.length)) {
+        skipped.push(label + ": Seite " + seite + " gibt es nicht");
+        return null;
+      } else if (rects && Number.isFinite(seite) && rects[seite - 1] !== src) {
+        dest = rects[seite - 1];
+        if (dest.page && (dest.page.board || dest.page.boardOf)) {
+          skipped.push(label + ": Seite " + seite + " ist ein Board, dahin geht es nicht");
+          return null;
+        }
+        if (pos) {
+          tx = dest.x + (pos[1] / 1000) * dest.w;
+          ty = dest.y + (pos[0] / 1000) * dest.h;
+        } else if (U && src) {
+          tx = dest.x + (U.minX - src.x);
+          ty = dest.y + (U.minY - src.y);
+        } else {
+          tx = dest.x + 60;
+          ty = dest.y + 80;
+        }
+      }
+      if (tx == null) {
+        if (ref(a.unter)) {
+          const r = ref(a.unter).b;
+          tx = r.minX;
+          ty = r.maxY + 14;
+        } else if (ref(a.neben)) {
+          const r = ref(a.neben).b;
+          tx = r.maxX + 24;
+          ty = r.minY;
+        } else if (pos && pack) {
+          const w = pack.toWorld(pos[1], pos[0]);
+          tx = w.x;
+          ty = w.y;
+        } else if (fallback) {
+          tx = fallback.x;
+          ty = fallback.y;
+        } else {
+          skipped.push(label + ": kein Ziel angegeben");
+          return null;
+        }
+        dest = pageOf(rects, { minX: tx, maxX: tx + Math.min(W, 40), minY: ty, maxY: ty + Math.min(H, 20) }) || dest;
+      }
+      if (dest) {
+        tx = Math.max(dest.x + 4, Math.min(dest.x + dest.w - W - 4, tx));
+        ty = Math.max(dest.y + 4, Math.min(dest.y + dest.h - H - 4, ty));
+      }
+      const where = dest && rects && dest !== src ? " → Seite " + (rects.indexOf(dest) + 1) : "";
+      return { tx, ty, where };
+    }
+    const n0 = () => undoStack.length;
+    const grab = (len) => {
+      for (const act of undoStack.slice(len)) undoActs.push(act);
+    };
+    for (const a of Array.isArray(acts) ? acts.slice(0, 12) : []) {
       if (!a || typeof a !== "object") continue;
-      const tun = String(a.tun || a.aktion || "").toLowerCase();
+      const tun = String(a.tun || a.aktion || "").toLowerCase().replace(/[\s-]+/g, "_");
+      const len = n0();
+      // ---- Seiten ----
+      if (tun === "seite_neu" || tun === "seiten_neu" || tun === "neue_seite" || tun === "board_neu" || tun === "neues_board") {
+        if (!notebook || !window.sofiaAiPageOps) {
+          skipped.push("neue Seite: geht nur im Heft");
+          continue;
+        }
+        const n = notebook.pages.length;
+        let nach = parseInt(a.nach, 10);
+        if (!Number.isFinite(nach)) nach = curPage() + 1;
+        nach = Math.max(0, Math.min(n, nach));
+        if (tun.startsWith("board") || tun === "neues_board") {
+          window.sofiaAiPageOps.board(nach - 1);
+          done.push("Neues unendliches Board als Seite " + (nach + 1));
+        } else {
+          const paper = AI_PAPER[String(a.papier || a.paper || "").toLowerCase()] || null;
+          const k = window.sofiaAiPageOps.add(nach - 1, paper, parseInt(a.anzahl, 10) || 1);
+          done.push((k > 1 ? k + " neue Seiten ab Seite " : "Neue Seite ") + (nach + 1) + (paper ? " (" + String(a.papier).toLowerCase() + ")" : ""));
+        }
+        grab(len);
+        continue;
+      }
+      if (tun === "seite_verschieben" || tun === "seiten_verschieben") {
+        if (!notebook || !window.sofiaAiPageOps) {
+          skipped.push("Seite verschieben: geht nur im Heft");
+          continue;
+        }
+        const n = notebook.pages.length;
+        const from = parseInt(a.seite, 10);
+        const nach = parseInt(a.nach, 10);
+        if (!(from >= 1 && from <= n) || !(nach >= 0 && nach <= n)) {
+          skipped.push("Seite verschieben: Seitenzahl passt nicht");
+          continue;
+        }
+        const to = nach < from ? nach : nach - 1;
+        if (to === from - 1) {
+          skipped.push("Seite " + from + " liegt schon dort");
+          continue;
+        }
+        window.sofiaAiPageOps.move(from - 1, to);
+        done.push("Seite " + from + " → jetzt Seite " + (to + 1));
+        grab(len);
+        continue;
+      }
+      // ---- Text schreiben ----
+      if (tun === "schreiben" || tun === "text" || tun === "einfuegen" || tun === "einfügen") {
+        const text = String(a.text || "").trim();
+        if (!text) continue;
+        const size = Math.max(14, Math.round(textSize || 22));
+        const rw = ref(a.unter) ? ref(a.unter).b.maxX - ref(a.unter).b.minX : 0;
+        const width = Math.max(160, Math.min(560, rw || 420));
+        const lines = Math.max(1, Math.ceil((text.length * size * 0.5) / width) + (text.match(/\n/g) || []).length);
+        const H = lines * size * 1.35;
+        const vis = screenToWorld(viewLeft + 40, 100);
+        const fb = aiLastWorld ? { x: aiLastWorld.minX, y: aiLastWorld.maxY + size } : { x: vis.x, y: vis.y };
+        const t = target(a, width, H, null, fb, "Text");
+        if (!t) continue;
+        const stroke = {
+          id: uuid(),
+          tool: "text",
+          color: currentColor,
+          size,
+          points: boxTextPoints(r2(t.tx), r2(t.ty), text, size, width, [{ t: text }]),
+          extra: { box: true, width },
+        };
+        stampBoardPage(stroke);
+        stroke.bbox = strokeWorldBBox(stroke);
+        boardStrokes.set(stroke.id, stroke);
+        wsSend({ type: "stroke_move", stroke: serializeStroke(stroke) });
+        pushUndo({ type: "add", stroke: cloneStroke(stroke) });
+        grab(len);
+        done.push('Text eingefügt: "' + text.replace(/\s+/g, " ").slice(0, 40) + (text.length > 40 ? "…" : "") + '"' + t.where);
+        continue;
+      }
+      // ---- kopieren / verschieben ----
       const copy = tun.startsWith("kopier") || tun === "copy" || tun === "duplizieren";
       const move = tun.startsWith("verschieb") || tun === "move";
       if (!copy && !move) continue;
@@ -23435,61 +23594,10 @@
       const U = unionBBox(ids.map((id) => boardStrokes.get(id).bbox || strokeWorldBBox(boardStrokes.get(id))));
       const W = U.maxX - U.minX;
       const H = U.maxY - U.minY;
-      const src = pageOf(U);
-      let tx = null;
-      let ty = null;
-      let dest = src;
-      const seite = parseInt(a.seite, 10);
-      const pos = Array.isArray(a.pos) && a.pos.length >= 2 && a.pos.every((v) => Number.isFinite(Number(v))) ? a.pos.map(Number) : null;
-      const ref = (k) => objs.get(String(k || "").trim().toUpperCase());
-      if (rects && Number.isFinite(seite) && (seite < 1 || seite > rects.length)) {
-        skipped.push(keys.join(", ") + ": Seite " + seite + " gibt es nicht");
-        continue;
-      }
-      if (rects && Number.isFinite(seite) && rects[seite - 1] !== src) {
-        dest = rects[seite - 1];
-        // eingebettete Board-Seiten haben eigene Koordinaten - dorthin Kopiertes waere unsichtbar
-        if (dest.page && (dest.page.board || dest.page.boardOf)) {
-          skipped.push(keys.join(", ") + ": Seite " + seite + " ist ein Board, dahin geht es nicht");
-          continue;
-        }
-        if (pos) {
-          tx = dest.x + (pos[1] / 1000) * dest.w;
-          ty = dest.y + (pos[0] / 1000) * dest.h;
-        } else if (src) {
-          tx = dest.x + (U.minX - src.x);
-          ty = dest.y + (U.minY - src.y);
-        } else {
-          tx = dest.x + 40;
-          ty = dest.y + 60;
-        }
-      } else if (ref(a.unter)) {
-        const r = ref(a.unter).b;
-        tx = r.minX;
-        ty = r.maxY + 14;
-      } else if (ref(a.neben)) {
-        const r = ref(a.neben).b;
-        tx = r.maxX + 24;
-        ty = r.minY;
-      } else if (pos) {
-        const w = pack.toWorld(pos[1], pos[0]);
-        tx = w.x;
-        ty = w.y;
-        dest = pageOf({ minX: tx, maxX: tx + W, minY: ty, maxY: ty + H }) || src;
-      } else if (copy) {
-        tx = U.minX;
-        ty = U.maxY + 14;
-      } else {
-        skipped.push(keys.join(", ") + ": kein Ziel angegeben");
-        continue;
-      }
-      // auf der Zielseite halten
-      if (dest) {
-        tx = Math.max(dest.x + 4, Math.min(dest.x + dest.w - W - 4, tx));
-        ty = Math.max(dest.y + 4, Math.min(dest.y + dest.h - H - 4, ty));
-      }
-      const dx = tx - U.minX;
-      const dy = ty - U.minY;
+      const t = target(a, W, H, U, copy ? { x: U.minX, y: U.maxY + 14 } : null, keys.join(", "));
+      if (!t) continue;
+      const dx = t.tx - U.minX;
+      const dy = t.ty - U.minY;
       if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5 && move) {
         skipped.push(keys.join(", ") + ": liegt schon dort");
         continue;
@@ -23509,9 +23617,7 @@
           putStroke(n);
           added.push(cloneStroke(boardStrokes.get(n.id) || n));
         }
-        const act = { type: "add_many", strokes: added };
-        pushUndo(act);
-        undoActs.push(act);
+        pushUndo({ type: "add_many", strokes: added });
       } else {
         const moves = [];
         for (const id of ids) {
@@ -23523,12 +23629,10 @@
           moves.push({ id, before, after: st.points.map((p) => ({ ...p })), beforeExtra: ex, afterExtra: ex, beforeSize: st.size, afterSize: st.size });
           wsSend({ type: "stroke_move", stroke: serializeStroke(st) });
         }
-        const act = { type: "move", moves };
-        pushUndo(act);
-        undoActs.push(act);
+        pushUndo({ type: "move", moves });
       }
-      const where = dest && dest !== src && rects ? " → Seite " + (rects.indexOf(dest) + 1) : "";
-      done.push((copy ? "Kopiert: " : "Verschoben: ") + keys.join(", ") + where);
+      grab(len);
+      done.push((copy ? "Kopiert: " : "Verschoben: ") + keys.join(", ") + t.where);
     }
     if (undoActs.length) requestRedraw();
     return { done, skipped, undoActs };
@@ -28322,6 +28426,31 @@
       if (notebook) rotatePage(currentPage());
     });
     // Seite an eine andere Stelle schieben (Seiten-Leiste: lange druecken und ziehen)
+    // Fuer die KI: Seiten anlegen/verschieben (ein Rueckgaengig-Schritt je Aufruf)
+    window.sofiaAiPageOps = {
+      add(after, paper, count) {
+        const pages = [];
+        for (let k = 0; k < Math.max(1, Math.min(10, count || 1)); k++) {
+          const pg = templatePage();
+          if (paper) {
+            pg.paper = paper;
+            delete pg.mediaId;
+            pg.w = A4_W;
+            pg.h = A4_H;
+          }
+          pages.push(pg);
+        }
+        addPages(after, pages);
+        return pages.length;
+      },
+      board(after) {
+        addPages(after, [{ id: newId(), paper: "blank", w: A4_W, h: A4_H, board: true }]);
+        return 1;
+      },
+      move(from, to) {
+        movePage(from, to);
+      },
+    };
     function movePage(from, to) {
       if (from === to || from < 0 || to < 0) return;
       const nb = clone();
