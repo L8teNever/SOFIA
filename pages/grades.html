@@ -144,7 +144,7 @@ function renderGrades() {
 
           return '<div data-id="' + g.id + '" style="display:flex;align-items:center;gap:12px;padding:10px 0;border-top:1px solid rgba(0,0,0,0.05);">'
             + '<div style="background:' + c + ';color:' + tc + ';width:42px;height:42px;border-radius:14px;display:flex;align-items:center;justify-content:center;font-weight:800;font-size:1.15rem;flex-shrink:0;">'
-            + (g.value % 1 === 0 ? g.value : g.value.toFixed(1)) + '</div>'
+            + '<span style="' + (formatGradeValue(g.value).length > 3 ? 'font-size:0.92rem;' : '') + '">' + formatGradeValue(g.value) + '</span></div>'
             + '<div style="flex:1;min-width:0;">'
             + '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">'
             + '<span style="font-weight:700;font-size:0.92rem;color:#1c1b1f;">' + escapeHtml(g.label || 'Note') + '</span>'
@@ -205,7 +205,8 @@ function openGradeSheet(editGrade) {
     </select>
 
     <label style="font-size:0.78rem;font-weight:700;color:#6750a4;display:block;margin-bottom:4px;margin-left:4px;">Note:</label>
-    <input class="m3-input" id="g-value" type="number" step="0.25" min="1" max="6" placeholder="Note (1.0 bis 6.0)" value="${editGrade ? editGrade.value : ''}">
+    <input class="m3-input" id="g-value" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="z. B. 2, 3-, 2+, 2-3 oder 2,5" value="${editGrade ? formatGradeValue(editGrade.value) : ''}" oninput="previewGradeInput(this.value)">
+    <div id="g-value-preview" style="font-size:0.8rem;font-weight:600;color:#49454f;margin:-6px 0 10px 6px;min-height:1em;">${editGrade ? '= ' + formatGradeValue(editGrade.value) : ''}</div>
 
     <label style="font-size:0.78rem;font-weight:700;color:#6750a4;display:block;margin-bottom:4px;margin-left:4px;">Bezeichnung:</label>
     <input class="m3-input" id="g-label" placeholder="z. B. 2. Klassenarbeit, Referat, Vokabeltest..." value="${editGrade ? escapeHtml(editGrade.label || '') : ''}">
@@ -225,15 +226,46 @@ function openGradeMenu(btn, gradeId) {
   ]);
 }
 
+// Noten wie in der Schule eintippen: "3-" = 3,25, "3+" = 2,75, "2-3" = 2,5,
+// Komma oder Punkt als Dezimalzeichen. Ungueltiges gibt NaN.
+const GRADE_TENDENCY = 0.25;
+function parseGradeInput(raw) {
+  const s = String(raw || '').trim().replace(/\s+/g, '').replace(/[–—−]/g, '-').replace(',', '.');
+  if (!s) return NaN;
+  let m = s.match(/^([1-6])([+-])$/);
+  if (m) {
+    const v = Number(m[1]) + (m[2] === '-' ? GRADE_TENDENCY : -GRADE_TENDENCY);
+    return Math.min(6, Math.max(1, v));
+  }
+  m = s.match(/^([1-6])[-/]([1-6])$/);
+  if (m && Number(m[2]) === Number(m[1]) + 1) return Number(m[1]) + 0.5;
+  if (!/^\d(\.\d{1,2})?$/.test(s)) return NaN;
+  const v = Number(s);
+  return v >= 1 && v <= 6 ? v : NaN;
+}
+function formatGradeValue(v) {
+  const n = Math.round(Number(v) * 100) / 100;
+  return String(n).replace('.', ',');
+}
+function previewGradeInput(raw) {
+  const el = document.getElementById('g-value-preview');
+  if (!el) return;
+  const v = parseGradeInput(raw);
+  if (!String(raw || '').trim()) { el.textContent = ''; el.style.color = '#49454f'; return; }
+  if (isNaN(v)) { el.textContent = 'Keine gültige Note'; el.style.color = '#ba1a1a'; return; }
+  el.textContent = '= ' + formatGradeValue(v);
+  el.style.color = '#49454f';
+}
+
 async function saveGrade() {
-  const value = parseFloat(document.getElementById('g-value').value);
+  const value = parseGradeInput(document.getElementById('g-value').value);
   const subject_id = parseInt(document.getElementById('g-subject').value, 10);
   const weight_type = document.getElementById('g-weight-type')?.value || 'exam';
   const label = document.getElementById('g-label').value.trim() || null;
   const date = document.getElementById('g-date').value || null;
 
   if (isNaN(value) || value < 1 || value > 6) {
-    showToast('Bitte eine gültige Note zwischen 1.0 und 6.0 eingeben');
+    showToast('Bitte eine gültige Note eingeben, z. B. 2, 3-, 2+, 2-3 oder 2,5');
     return;
   }
 
