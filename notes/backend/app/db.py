@@ -1700,7 +1700,9 @@ def _remove_person_email_sync(person_id: str, email: str) -> None:
 
 
 # ---- Abgleich mit Sofia ------------------------------------------------------
-SOFIA_ADMIN_ROLES = {"super_admin", "admin"}
+# Notes-Admin (IDA-Modelle, Fehlerprotokoll, Abgleich) nur fuer den Sofia-Super-Admin -
+# Klassen-Admins verwalten nur ihre Klasse in Sofia
+SOFIA_ADMIN_ROLES = {"super_admin"}
 
 
 def _soft_color(hex_color: str | None) -> str:
@@ -1764,7 +1766,7 @@ def _apply_sofia_sync(snapshot: dict[str, Any]) -> dict[str, Any]:
                 (pid, name, now, uid, primary),
             )
             created_people += 1
-        is_admin = 1 if str(u.get("role") or "") in SOFIA_ADMIN_ROLES else None
+        is_admin = 1 if str(u.get("role") or "") in SOFIA_ADMIN_ROLES else 0
         _conn.execute(
             "UPDATE people SET name = ?, sofia_user_id = ?, active = 1, sofia_email = ?, is_admin = COALESCE(?, is_admin), sofia_class_id = ? WHERE id = ?",
             (name, uid, primary, is_admin, u.get("class_id"), pid),
