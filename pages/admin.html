@@ -1091,9 +1091,12 @@ async function syncMoodleNow(classId) {
 async function openUntisSheet(classId) {
   openSheet(`
     <div class="sheet-title">Untis-Zugangsdaten</div>
-    <input class="m3-input" id="ut-url" placeholder="Server-URL (z.B. https://niobe.webuntis.com)" autocomplete="off">
-    <input class="m3-input" id="ut-school" placeholder="Schulkürzel" autocomplete="off">
-    <input class="m3-input" id="ut-class" placeholder="Klasse (z.B. 10a)" autocomplete="off">
+    <div id="ut-school-fields">
+      <input class="m3-input" id="ut-url" placeholder="Server-URL (z.B. https://niobe.webuntis.com)" autocomplete="off">
+      <input class="m3-input" id="ut-school" placeholder="Schulkürzel" autocomplete="off">
+    </div>
+    <div id="ut-school-hint" style="display:none;font-size:0.8rem;opacity:0.75;margin:0 4px 10px;line-height:1.4;"></div>
+    <input class="m3-input" id="ut-class" placeholder="Klasse in Untis (z.B. 2T)" autocomplete="off">
     <input class="m3-input" id="ut-user" placeholder="Benutzername" autocomplete="off">
     <input class="m3-input" id="ut-pass" type="password" placeholder="Passwort" autocomplete="new-password">
     <div id="ut-test-result" style="min-height:20px;font-size:0.82rem;margin-bottom:10px;padding:0 4px;"></div>
@@ -1111,6 +1114,16 @@ async function openUntisSheet(classId) {
       document.getElementById('ut-class').value  = d.class_name|| '';
       document.getElementById('ut-user').value   = d.username  || '';
       document.getElementById('ut-pass').placeholder = 'Passwort (unverändert lassen zum Beibehalten)';
+    } else if (d && d.default_url && d.default_school) {
+      // neue Klasse: Schule wie bei den anderen Klassen, nur noch Klasse + Login eintragen
+      document.getElementById('ut-url').value = d.default_url;
+      document.getElementById('ut-school').value = d.default_school;
+      document.getElementById('ut-school-fields').style.display = 'none';
+      const hint = document.getElementById('ut-school-hint');
+      hint.innerHTML = 'Schule wie bei den anderen Klassen: <strong>' + escapeHtml(d.default_school) + '</strong> · '
+        + '<a href="#" onclick="document.getElementById(\'ut-school-fields\').style.display=\'\';this.parentNode.style.display=\'none\';return false;">ändern</a>';
+      hint.style.display = '';
+      document.getElementById('ut-class').focus();
     }
   } catch {}
 }

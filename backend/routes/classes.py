@@ -85,12 +85,23 @@ async def get_untis_status(class_id: int, db: AsyncSession = Depends(get_db), cu
     cls = result.scalar_one_or_none()
     if not cls:
         raise HTTPException(404)
+    # Alle Klassen sind an derselben Schule: fuer eine neue Klasse Server und
+    # Schulkuerzel einer schon verbundenen Klasse vorschlagen (keine Zugangsdaten).
+    default_url = default_school = None
+    if not cls.untis_url:
+        other = (await db.execute(
+            select(ClassGroup).where(ClassGroup.id != class_id, ClassGroup.untis_url.is_not(None), ClassGroup.untis_school.is_not(None)).order_by(ClassGroup.id).limit(1)
+        )).scalar_one_or_none()
+        if other:
+            default_url, default_school = other.untis_url, other.untis_school
     return {
         "configured": bool(cls.untis_url),
         "url": cls.untis_url,
         "school": cls.untis_school,
         "class_name": cls.untis_class,
         "username": cls.untis_user,
+        "default_url": default_url,
+        "default_school": default_school,
     }
 
 @router.post("/{class_id}/untis/test")
