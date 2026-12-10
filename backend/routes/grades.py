@@ -10,6 +10,8 @@ from backend.schemas import GradeOut, GradeCreate, SubjectWeightingOut, SubjectW
 from backend.services.audit_service import log_audit
 from datetime import datetime, timezone
 from typing import List
+import re
+import uuid
 
 router = APIRouter(prefix="/api/v1/grades", tags=["grades"])
 
@@ -95,6 +97,43 @@ async def list_weightings(db: AsyncSession = Depends(get_db), current_user: User
     )
     return result.scalars().all()
 
+MAX_CATEGORIES = 10
+_CAT_ID = re.compile(r"^c[0-9a-f]{8}$")
+
+
+def _merge_categories(existing: list | None, incoming) -> list:
+    """Neue Liste der eigenen Notenarten. Ids vergibt der Server; Arten, die im
+    Request fehlen, werden nur archiviert (Noten von Mitschuelern verweisen darauf)."""
+    old = {c.get("id"): dict(c) for c in (existing or []) if isinstance(c, dict) and c.get("id")}
+    out, seen_names, seen_ids = [], set(), set()
+    for c in incoming:
+        name = (c.name or "").strip()
+        if not (1 <= len(name) <= 30):
+            raise HTTPException(400, "Name der Notenart: 1 bis 30 Zeichen")
+        if c.part not in ("exam", "oral"):
+            raise HTTPException(400, "Notenart muss schriftlich oder mündlich sein")
+        if not (0.25 <= float(c.counts) <= 5):
+            raise HTTPException(400, "Eine Notenart kann zusammen wie 0,25 bis 5 Noten zählen")
+        cid = c.id if (c.id and _CAT_ID.match(c.id) and c.id in old) else "c" + uuid.uuid4().hex[:8]
+        if cid in seen_ids:
+            raise HTTPException(400, "Notenart doppelt")
+        seen_ids.add(cid)
+        archived = bool(c.archived)
+        if not archived:
+            key = name.lower()
+            if key in seen_names or key in ("klassenarbeit", "kurztest", "mündlich", "muendlich"):
+                raise HTTPException(400, f"Die Notenart „{name}“ gibt es schon")
+            seen_names.add(key)
+        out.append({"id": cid, "name": name, "part": c.part, "counts": round(float(c.counts), 2), "archived": archived})
+    for cid, c in old.items():
+        if cid not in seen_ids:
+            c["archived"] = True
+            out.append(c)
+    if sum(1 for c in out if not c.get("archived")) > MAX_CATEGORIES:
+        raise HTTPException(400, f"Höchstens {MAX_CATEGORIES} eigene Notenarten pro Fach")
+    return out
+
+
 @router.post("/weightings", response_model=SubjectWeightingOut)
 async def set_weighting(request: Request, data: SubjectWeightingCreate, db: AsyncSession = Depends(get_db), current_user: User = Depends(get_current_user)):
     if not current_user.class_id:
@@ -108,22 +147,18 @@ async def set_weighting(request: Request, data: SubjectWeightingCreate, db: Asyn
     )
     sw = result.scalar_one_or_none()
 
-    if sw:
-        sw.exam_weight = data.exam_weight
-        sw.oral_weight = data.oral_weight
-        sw.planned_exams = data.planned_exams
-        sw.updated_by = current_user.id
-        sw.updated_at = datetime.now(timezone.utc)
-    else:
-        sw = SubjectWeighting(
-            class_id=current_user.class_id,
-            subject_id=data.subject_id,
-            exam_weight=data.exam_weight,
-            oral_weight=data.oral_weight,
-            planned_exams=data.planned_exams,
-            updated_by=current_user.id,
-        )
+    if sw is None:
+        sw = SubjectWeighting(class_id=current_user.class_id, subject_id=data.subject_id, categories=[])
         db.add(sw)
+    if data.categories is not None:
+        # neue Liste zuweisen - JSON-Spalten merken Aenderungen an der alten Liste nicht
+        sw.categories = _merge_categories(sw.categories, data.categories)
+
+    sw.exam_weight = data.exam_weight
+    sw.oral_weight = data.oral_weight
+    sw.planned_exams = data.planned_exams
+    sw.updated_by = current_user.id
+    sw.updated_at = datetime.now(timezone.utc)
 
     await db.commit()
     await db.refresh(sw)
@@ -139,7 +174,8 @@ async def set_weighting(request: Request, data: SubjectWeightingCreate, db: Asyn
             "class_id": current_user.class_id,
             "exam_weight": data.exam_weight,
             "oral_weight": data.oral_weight,
-            "planned_exams": data.planned_exams
+            "planned_exams": data.planned_exams,
+            "categories": [c["name"] for c in (sw.categories or []) if not c.get("archived")],
         },
         request=request,
     )

@@ -1474,19 +1474,39 @@ document.getElementById('modal-scrim').addEventListener('click', e => {
 });
 
 // Notenschnitt: eine Rechnung fuer Startseite und Notenseite (pages/grades.html nutzt sie auch)
+// Eigene Notenarten der Klasse (z. B. Vokabeltest) - auch archivierte, damit alte Noten weiter zaehlen
+function gradeCategoryOf(g, weighting) {
+  const t = g.weight_type || 'exam';
+  if (!t.startsWith('c')) return null;
+  return ((weighting && weighting.categories) || []).find(c => c.id === t) || null;
+}
+function gradeAvgOf(list) {
+  const w = list.reduce((s, g) => s + (g.weight || 1.0), 0);
+  return w ? list.reduce((s, g) => s + g.value * (g.weight || 1.0), 0) / w : null;
+}
 function computeSubjectAverage(grades, weighting) {
   if (!grades.length) return 0;
-  const exams = grades.filter(g => (g.weight_type || 'exam') === 'exam');
-  const orals = grades.filter(g => (g.weight_type || 'exam') === 'oral');
-  const quizzes = grades.filter(g => (g.weight_type || 'exam') === 'quiz');
+  weighting = weighting || { exam_weight: 50, oral_weight: 50 };
+  const typeOf = (g) => g.weight_type || 'exam';
+  const examItems = [];
+  const oralItems = [];
+  grades.forEach(g => {
+    const t = typeOf(g);
+    if (t === 'exam') examItems.push({ value: g.value, weight: g.weight || 1.0 });
+    else if (t === 'oral') oralItems.push({ value: g.value, weight: g.weight || 1.0 });
+    else if (t !== 'quiz' && !gradeCategoryOf(g, weighting)) examItems.push({ value: g.value, weight: g.weight || 1.0 }); // unbekannte Art: wie eine Arbeit
+  });
   // Alle Kurztests zusammen zaehlen wie eine Klassenarbeit: ihr Schnitt geht als eine Arbeit mit ein
-  const examItems = exams.map(g => ({ value: g.value, weight: g.weight || 1.0 }));
-  if (quizzes.length) {
-    const qAvg = quizzes.reduce((s, g) => s + g.value * (g.weight || 1.0), 0) / quizzes.reduce((s, g) => s + (g.weight || 1.0), 0);
-    examItems.push({ value: qAvg, weight: 1.0 });
-  }
+  const qAvg = gradeAvgOf(grades.filter(g => typeOf(g) === 'quiz'));
+  if (qAvg !== null) examItems.push({ value: qAvg, weight: 1.0 });
+  // Eigene Notenarten: Schnitt der Art zaehlt wie "counts" Noten in ihrem Teil
+  ((weighting.categories) || []).forEach(c => {
+    const avg = gradeAvgOf(grades.filter(g => typeOf(g) === c.id));
+    if (avg === null) return;
+    (c.part === 'oral' ? oralItems : examItems).push({ value: avg, weight: Number(c.counts) || 1.0 });
+  });
   const avgExam = examItems.length ? examItems.reduce((s, g) => s + g.value * g.weight, 0) / examItems.reduce((s, g) => s + g.weight, 0) : null;
-  const avgOral = orals.length ? orals.reduce((s, g) => s + (g.value * (g.weight || 1.0)), 0) / orals.reduce((s, g) => s + (g.weight || 1.0), 0) : null;
+  const avgOral = oralItems.length ? oralItems.reduce((s, g) => s + g.value * g.weight, 0) / oralItems.reduce((s, g) => s + g.weight, 0) : null;
   if (avgExam !== null && avgOral !== null) {
     const totalW = weighting.exam_weight + weighting.oral_weight;
     if (totalW > 0) return (avgExam * weighting.exam_weight + avgOral * weighting.oral_weight) / totalW;

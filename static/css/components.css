@@ -1020,6 +1020,34 @@ html.dark #m3-picker-scrim { background: rgba(0,0,0,0.65); }
 .gw-stepper input { width: 40px; text-align: center; border: none; background: transparent; font: inherit; font-size: 1.05rem; font-weight: 700; color: #1c1b1f; -moz-appearance: textfield; }
 .gw-stepper input::-webkit-outer-spin-button, .gw-stepper input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
 
+.gf-cat-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.gf-cat-chips:empty { display: none; }
+.gf-cat-chip {
+  display: inline-flex; align-items: center; gap: 6px; font: inherit; font-size: 0.82rem; font-weight: 600;
+  padding: 7px 13px; border-radius: 999px; cursor: pointer; color: #49454f; background: #fff; border: 1px solid rgba(0,0,0,0.12);
+}
+.gf-cat-chip.on { background: #6750a4; border-color: #6750a4; color: #fff; }
+.gw-cat-row { gap: 8px; }
+.gw-cat-main { flex: 1; min-width: 0; padding: 6px 0; }
+.gw-cat-name { font-size: 0.92rem; font-weight: 700; color: #1c1b1f; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.gw-cat-sub { font-size: 0.76rem; color: #6b6773; margin-top: 1px; }
+.gw-cat-row.is-fixed .gw-cat-name { color: #49454f; }
+.gw-cat-lock { width: 15px; height: 15px; color: #b5b0bd; flex-shrink: 0; }
+.gw-cat-btn { width: 34px; height: 34px; border-radius: 50%; border: none; background: transparent; color: #6750a4; cursor: pointer; display: flex; align-items: center; justify-content: center; flex-shrink: 0; padding: 0; }
+.gw-cat-btn:hover { background: rgba(103,80,164,0.08); }
+.gw-cat-btn.danger { color: #ba1a1a; }
+.gw-cat-btn svg, .gw-cat-btn i { width: 17px; height: 17px; }
+.gw-cat-add { width: 100%; border: none; background: transparent; font: inherit; font-size: 0.9rem; font-weight: 700; color: #6750a4; cursor: pointer; justify-content: flex-start; gap: 10px; border-top: 1px solid rgba(0,0,0,0.06); }
+.gw-cat-add svg, .gw-cat-add i { width: 18px; height: 18px; }
+.gw-editor { padding: 14px; background: #fff; border-top: 1px solid rgba(0,0,0,0.06); }
+.gw-ed-name { width: 100%; box-sizing: border-box; border: 1.5px solid rgba(0,0,0,0.1); border-radius: 12px; padding: 11px 12px; font: inherit; font-size: 0.95rem; outline: none; background: #fff; color: #1c1b1f; }
+.gw-ed-name:focus { border-color: #6750a4; }
+.gw-ed-counts { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-top: 12px; font-size: 0.88rem; font-weight: 600; color: #1c1b1f; }
+.gw-ed-counts input { cursor: default; }
+.gw-ed-unit { text-align: right; font-size: 0.78rem; color: #6b6773; margin-top: 2px; padding-right: 44px; }
+.gw-ed-actions { display: flex; gap: 8px; margin-top: 12px; }
+.gw-ed-actions button { flex: 1; padding: 10px; font-size: 0.85rem; }
+
 /* Design-Auswahl in den Einstellungen */
 .theme-seg { display: flex; gap: 6px; background: rgba(0,0,0,0.05); border-radius: 16px; padding: 4px; margin-top: 14px; }
 .theme-seg button { flex: 1; border: none; background: transparent; color: inherit; font: inherit; font-size: 0.82rem; font-weight: 600; padding: 10px 6px; border-radius: 12px; cursor: pointer; display: flex; align-items: center; justify-content: center; gap: 6px; }

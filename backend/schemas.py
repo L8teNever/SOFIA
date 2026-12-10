@@ -418,11 +418,20 @@ class NotificationSettingUpdate(BaseModel):
     timetable_end_of_day_delay_minutes: Optional[int] = None
 
 # Subject Weighting
+class GradeCategory(BaseModel):
+    id: Optional[str] = None
+    name: str
+    part: str = "exam"          # 'exam' (schriftlich) oder 'oral' (muendlich)
+    counts: float = 1.0         # alle Noten dieser Art zusammen zaehlen wie so viele Noten
+    archived: bool = False
+
 class SubjectWeightingCreate(BaseModel):
     subject_id: int
     exam_weight: float = 50.0
     oral_weight: float = 50.0
     planned_exams: int = 2
+    # None = unveraendert lassen (alte App-Versionen schicken das Feld nicht mit)
+    categories: Optional[List[GradeCategory]] = None
 
 class SubjectWeightingOut(BaseModel):
     id: int
@@ -431,9 +440,15 @@ class SubjectWeightingOut(BaseModel):
     exam_weight: float
     oral_weight: float
     planned_exams: int
+    categories: List[GradeCategory] = []
     updated_by: Optional[int] = None
     updated_at: Optional[datetime] = None
     class Config: from_attributes = True
+
+    @field_validator("categories", mode="before")
+    @classmethod
+    def _cats_none(cls, v):
+        return v or []
 
 # Audit Log
 class AuditLogOut(BaseModel):

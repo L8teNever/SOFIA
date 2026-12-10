@@ -1,4 +1,4 @@
-from sqlalchemy import Column, Integer, Float, ForeignKey, DateTime
+from sqlalchemy import Column, Integer, Float, ForeignKey, DateTime, JSON
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
 from backend.database import Base
@@ -12,6 +12,9 @@ class SubjectWeighting(Base):
     exam_weight = Column(Float, default=50.0)      # % Klassenarbeiten
     oral_weight = Column(Float, default=50.0)      # % Mündlich / Sonstige
     planned_exams = Column(Integer, default=2)     # Geplante Arbeiten
+    # Eigene Notenarten der Klasse fuer dieses Fach, z. B. Vokabeltest:
+    # [{id, name, part: 'exam'|'oral', counts: wie viele Noten sie zusammen zaehlen, archived}]
+    categories = Column(JSON, default=list)
     updated_by = Column(Integer, ForeignKey("users.id"), nullable=True)
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 

@@ -83,6 +83,11 @@ async def _migrate_columns(conn):
     if "weight" not in existing_gr:
         await conn.execute(text("ALTER TABLE grades ADD COLUMN weight FLOAT DEFAULT 1.0"))
 
+    result_sw = await conn.execute(text("PRAGMA table_info(subject_weightings)"))
+    existing_sw = {row[1] for row in result_sw.fetchall()}
+    if existing_sw and "categories" not in existing_sw:
+        await conn.execute(text("ALTER TABLE subject_weightings ADD COLUMN categories JSON DEFAULT '[]'"))
+
     result_cls = await conn.execute(text("PRAGMA table_info(class_groups)"))
     existing_cls = {row[1] for row in result_cls.fetchall()}
     if "timetable_source" not in existing_cls:
