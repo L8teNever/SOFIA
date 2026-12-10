@@ -22874,29 +22874,36 @@
       let pack = null;
       const send = aiTurns.slice();
       let info = "";
+      const canEdit = !(viewOnly || myRole === "view");
+      const packInfo = (pk) => {
+        let t =
+          "\n\n[Bild: die aktuell sichtbare Seite, am Rand eine Skala 0-1000. " +
+          (pk.fields.length
+            ? "Leere Felder und Luecken pink umrandet, Nummer links daneben; Beschreibung und Lage [ymin, xmin, ymax, xmax] in 0-1000:\n" + pk.list + "]"
+            : /^ida:/.test(aiChosenModel() || "")
+              ? "Keine Felder oder Luecken erkannt - 'fills' bleibt leer.]"
+              : "Keine Felder automatisch erkannt - Luecken bei Bedarf selbst unter 'neu' angeben.]");
+        if (pk.objList)
+          t +=
+            "\n\n[Objekte auf der Seite (blau gestrichelt, Buchstabe oben links) zum Kopieren/Verschieben mit 'aktionen'; Lage [ymin, xmin, ymax, xmax] in 0-1000:\n" +
+            pk.objList +
+            "]";
+        else if (canEdit) t += "\n\n[Keine Objekt-Liste dabei. Will er etwas kopieren/verschieben, antworte NUR mit {\"antwort\": \"\", \"objekte_noetig\": true}.]";
+        return t;
+      };
       if (!quoteTurn && aiHasSheet()) {
         wait.set("schaut aufs Blatt…");
-        const canEdit = !(viewOnly || myRole === "view");
         const wantObj = canEdit && AI_MOVE_RE.test(q);
         pack = await aiPagePack(canEdit, false, wantObj).catch(() => null);
         if (pack && !pack.error) {
-          info =
-            "\n\n[Bild: die aktuell sichtbare Seite, am Rand eine Skala 0-1000. " +
-            (pack.fields.length
-              ? "Leere Felder und Luecken pink umrandet, Nummer links daneben; Beschreibung und Lage [ymin, xmin, ymax, xmax] in 0-1000:\n" + pack.list + "]"
-              : /^ida:/.test(aiChosenModel() || "")
-                ? "Keine Felder oder Luecken erkannt - 'fills' bleibt leer.]"
-                : "Keine Felder automatisch erkannt - Luecken bei Bedarf selbst unter 'neu' angeben.]");
-          if (pack.objList)
-            info +=
-              "\n\n[Objekte auf der Seite (blau gestrichelt, Buchstabe oben links) zum Kopieren/Verschieben mit 'aktionen'; Lage [ymin, xmin, ymax, xmax] in 0-1000:\n" +
-              pack.objList +
-              "]";
+          info = packInfo(pack);
         } else pack = null;
         wait.set("denkt nach…");
       }
       const ctxText = aiContextText(pack);
-      send[send.length - 1] = Object.assign({}, turn, { text: ctxText + "\n\n" + turn.text + info }, pack ? { image: pack.image } : {});
+      const userIdx = send.length - 1;
+      send[userIdx] = Object.assign({}, turn, { text: ctxText + "\n\n" + turn.text + info }, pack ? { image: pack.image } : {});
+      let objRetry = false;
       // andere Seiten: nennt er sie ("schau dir Seite 12 an"), gleich mitschicken; sonst kann die KI
       // sie selbst mit {"seiten": [..]} anfordern (hoechstens 2 Runden)
       const seen = new Set();
@@ -22930,6 +22937,18 @@
           got && Array.isArray(got.seiten)
             ? got.seiten.map((x) => parseInt(x, 10) - 1).filter((k) => Number.isFinite(k) && k >= 0 && notebook && k < notebook.pages.length)
             : [];
+        // KI braucht die Objekt-Liste (Tippfehler wie "koepier" fallen durch den Schnelltest): neu aufnehmen, nochmal fragen
+        if (got && got.objekte_noetig && !objRetry && canEdit && !quoteTurn && aiHasSheet() && !(pack && pack.objects && pack.objects.length) && round < 2) {
+          objRetry = true;
+          wait.set("schaut sich die Sachen auf der Seite an…");
+          const np = await aiPagePack(canEdit, false, true).catch(() => null);
+          wait.set("denkt nach…");
+          if (np && !np.error) {
+            pack = np;
+            send[userIdx] = Object.assign({}, turn, { text: aiContextText(pack) + "\n\n" + turn.text + packInfo(pack), image: pack.image });
+            continue;
+          }
+        }
         const cur = window.sofiaCurrentPage ? window.sofiaCurrentPage() : -1;
         const need = want.filter((k) => k !== cur && !seen.has(k));
         if (round >= 2 || !hasBook || !need.length) break;
@@ -22954,7 +22973,17 @@
       if (lines) shown = (answer ? answer + "\n\n" : "") + aiFillSummary(lines);
       // Kopieren/Verschieben: sofort ausfuehren, im Chat mit "Rueckgaengig"
       const ran = pack && pack.objects && pack.objects.length && got && Array.isArray(got.aktionen) && got.aktionen.length ? aiRunActions(got.aktionen, pack) : null;
-      if (ran && ran.done.length) shown = (shown ? shown + "\n\n" : "") + ran.done.join("\n");
+      const askedActs = got && Array.isArray(got.aktionen) && got.aktionen.length > 0;
+      if (askedActs && !(ran && ran.done.length)) {
+        // die KI meldet "erledigt", passiert ist aber nichts: ehrlich sagen
+        shown =
+          "Das konnte ich leider nicht ausführen" +
+          (ran && ran.skipped.length ? " (" + ran.skipped.join("; ") + ")" : pack && pack.objects && pack.objects.length ? "" : " – ich habe die Sachen auf dieser Seite nicht zu fassen bekommen") +
+          ". Markier es sonst mit dem Lasso und frag nochmal.";
+      } else if (ran && ran.done.length) {
+        shown = (shown ? shown + "\n\n" : "") + ran.done.join("\n") + (ran.skipped.length ? "\nNicht gemacht: " + ran.skipped.join("; ") : "");
+      }
+      if (!shown && got && got.objekte_noetig) shown = "Ich finde auf dieser Seite nichts, was ich kopieren oder verschieben könnte. Markier es sonst mit dem Lasso und frag nochmal.";
       if (!shown && got && Array.isArray(got.seiten) && got.seiten.length)
         shown = "Ich bräuchte dafür noch Seite " + got.seiten.join(", ") + " – die konnte ich gerade nicht laden.";
       if (!shown) shown = String(d.text || "").trim() || "(keine Antwort)";
@@ -23377,6 +23406,7 @@
   // {tun, objekte, seite?, pos?, unter?, neben?} ausfuehren; ein Rueckgaengig-Schritt je Aktion
   function aiRunActions(acts, pack) {
     const done = [];
+    const skipped = [];
     const undoActs = [];
     const objs = new Map((pack.objects || []).map((o) => [o.key, o]));
     const rects = notebook && !boardEditId ? pageRects(notebook) : null;
@@ -23393,9 +23423,15 @@
       const move = tun.startsWith("verschieb") || tun === "move";
       if (!copy && !move) continue;
       const keys = (Array.isArray(a.objekte) ? a.objekte : [a.objekte]).map((k) => String(k || "").trim().toUpperCase()).filter((k) => objs.has(k));
-      if (!keys.length) continue;
+      if (!keys.length) {
+        skipped.push("unbekannte Objekte");
+        continue;
+      }
       const ids = [...new Set(keys.flatMap((k) => objs.get(k).ids))].filter((id) => boardStrokes.has(id));
-      if (!ids.length) continue;
+      if (!ids.length) {
+        skipped.push(keys.join(", ") + ": gibt es nicht mehr");
+        continue;
+      }
       const U = unionBBox(ids.map((id) => boardStrokes.get(id).bbox || strokeWorldBBox(boardStrokes.get(id))));
       const W = U.maxX - U.minX;
       const H = U.maxY - U.minY;
@@ -23406,8 +23442,17 @@
       const seite = parseInt(a.seite, 10);
       const pos = Array.isArray(a.pos) && a.pos.length >= 2 && a.pos.every((v) => Number.isFinite(Number(v))) ? a.pos.map(Number) : null;
       const ref = (k) => objs.get(String(k || "").trim().toUpperCase());
-      if (rects && Number.isFinite(seite) && seite >= 1 && seite <= rects.length && rects[seite - 1] !== src) {
+      if (rects && Number.isFinite(seite) && (seite < 1 || seite > rects.length)) {
+        skipped.push(keys.join(", ") + ": Seite " + seite + " gibt es nicht");
+        continue;
+      }
+      if (rects && Number.isFinite(seite) && rects[seite - 1] !== src) {
         dest = rects[seite - 1];
+        // eingebettete Board-Seiten haben eigene Koordinaten - dorthin Kopiertes waere unsichtbar
+        if (dest.page && (dest.page.board || dest.page.boardOf)) {
+          skipped.push(keys.join(", ") + ": Seite " + seite + " ist ein Board, dahin geht es nicht");
+          continue;
+        }
         if (pos) {
           tx = dest.x + (pos[1] / 1000) * dest.w;
           ty = dest.y + (pos[0] / 1000) * dest.h;
@@ -23434,7 +23479,10 @@
       } else if (copy) {
         tx = U.minX;
         ty = U.maxY + 14;
-      } else continue;
+      } else {
+        skipped.push(keys.join(", ") + ": kein Ziel angegeben");
+        continue;
+      }
       // auf der Zielseite halten
       if (dest) {
         tx = Math.max(dest.x + 4, Math.min(dest.x + dest.w - W - 4, tx));
@@ -23442,7 +23490,10 @@
       }
       const dx = tx - U.minX;
       const dy = ty - U.minY;
-      if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5 && move) continue;
+      if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5 && move) {
+        skipped.push(keys.join(", ") + ": liegt schon dort");
+        continue;
+      }
       const shift = (pts) => pts.map((p) => ({ ...p, x: p.x + dx, y: p.y + dy }));
       if (copy) {
         const added = [];
@@ -23480,7 +23531,7 @@
       done.push((copy ? "Kopiert: " : "Verschoben: ") + keys.join(", ") + where);
     }
     if (undoActs.length) requestRedraw();
-    return { done, undoActs };
+    return { done, skipped, undoActs };
   }
   function aiUndoActions(list) {
     for (const act of list.slice().reverse()) {
