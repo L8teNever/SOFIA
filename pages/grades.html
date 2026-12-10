@@ -207,7 +207,7 @@ function openGradeSheet(editGrade) {
     <div class="sheet-title" style="margin-bottom:14px;">${editGrade ? 'Note bearbeiten' : 'Note eintragen'}</div>
 
     <div class="gf-grade-card">
-      <input class="gf-grade-input" id="g-value" type="text" inputmode="text" autocomplete="off" autocapitalize="off" spellcheck="false"
+      <input class="gf-grade-input" id="g-value" type="text" inputmode="tel" enterkeyhint="done" autocomplete="off" autocapitalize="off" spellcheck="false"
         placeholder="Note" value="${v0}" oninput="previewGradeInput(this.value)">
       <div class="gf-grade-side">
         <div id="g-value-preview" class="gf-grade-preview">${editGrade ? '= ' + v0 : ''}</div>
