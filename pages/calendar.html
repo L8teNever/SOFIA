@@ -525,6 +525,61 @@
 .cal-att-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 4px; }
 .cal-att-grid a { display: block; border-radius: 12px; overflow: hidden; background: #f3edf7; }
 .cal-att-grid img { width: 100%; aspect-ratio: 1; object-fit: cover; display: block; }
+/* Termin-Formular */
+.ev-sheet-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
+.ev-title-input {
+  width: 100%; box-sizing: border-box; border: none; outline: none; background: transparent;
+  font: inherit; font-size: 1.45rem; font-weight: 700; color: #1c1b1f;
+  padding: 6px 2px 10px; border-bottom: 2px solid rgba(103,80,164,0.18); border-radius: 0;
+  transition: border-color 0.15s;
+}
+.ev-title-input::placeholder { color: #9a96a3; font-weight: 600; }
+.ev-title-input:focus { border-bottom-color: #6750a4; }
+.ev-section-label {
+  font-size: 0.72rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase;
+  color: #6750a4; margin: 20px 4px 8px;
+}
+.ev-type-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.ev-type-chip {
+  display: inline-flex; align-items: center; gap: 6px; font: inherit; font-size: 0.84rem; font-weight: 600;
+  padding: 8px 13px; border-radius: 999px; cursor: pointer; color: #49454f;
+  background: #fff; border: 1px solid rgba(0,0,0,0.12);
+  transition: background 0.12s, color 0.12s, border-color 0.12s;
+}
+.ev-type-chip svg, .ev-type-chip i { width: 15px; height: 15px; color: var(--chip); flex-shrink: 0; }
+.ev-type-chip.on { background: var(--chip); border-color: var(--chip); color: #fff; }
+.ev-type-chip.on svg, .ev-type-chip.on i { color: #fff; }
+.ev-type-hint { font-size: 0.76rem; color: #6b6773; margin: 8px 4px 0; }
+.ev-card {
+  background: #f7f2fa; border: 1px solid rgba(103,80,164,0.10); border-radius: 18px; overflow: hidden;
+}
+.ev-card-pad { padding: 4px 14px 10px; }
+.ev-row {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  min-height: 54px; padding: 4px 14px; box-sizing: border-box;
+}
+.ev-row + .ev-row { border-top: 1px solid rgba(0,0,0,0.06); }
+.ev-row-switch { cursor: pointer; user-select: none; }
+.ev-row-label { display: flex; align-items: center; gap: 12px; font-size: 0.92rem; font-weight: 600; color: #1c1b1f; min-width: 0; }
+.ev-row-label svg, .ev-row-label i { width: 18px; height: 18px; color: #6750a4; flex-shrink: 0; }
+.ev-row-ctl { flex-shrink: 0; }
+.ev-row-ctl .m3-dt-trigger {
+  width: auto; margin: 0; padding: 8px 12px; background: #fff; border-radius: 12px;
+  border: 1px solid rgba(0,0,0,0.08); font-size: 0.88rem;
+}
+.ev-row-ctl .m3-dt-trigger-icon, .ev-row-ctl .m3-dt-trigger-chev { display: none; }
+.ev-row-ctl .m3-dt-trigger-left { gap: 0; }
+.ev-desc-input {
+  width: 100%; box-sizing: border-box; border: none; outline: none; background: transparent; resize: none;
+  font: inherit; font-size: 0.92rem; line-height: 1.45; color: #1c1b1f; padding: 10px 0 6px; min-height: 64px;
+}
+.ev-desc-input::placeholder { color: #8b8794; }
+.ev-card-divider { height: 1px; background: rgba(0,0,0,0.06); margin: 4px -14px 0; }
+.ev-attach-btn {
+  display: flex; align-items: center; gap: 10px; cursor: pointer; padding: 12px 0 4px;
+  font-size: 0.9rem; font-weight: 600; color: #6750a4;
+}
+.ev-attach-btn svg, .ev-attach-btn i { width: 18px; height: 18px; }
 .cal-att-row {
   display: flex; align-items: center; gap: 10px; margin-top: 8px;
   background: #f5f3f9; border-radius: 12px; padding: 8px 10px; text-decoration: none; color: inherit;
@@ -2329,37 +2384,42 @@ function openCalEventDetail(eventId, pool) {
 }
 
 function setEventRangeMode(isRange) {
-  const btnSingle = document.getElementById('ev-mode-single');
-  const btnRange = document.getElementById('ev-mode-range');
+  const sw = document.getElementById('ev-range-switch');
   const wrap = document.getElementById('ev-end-date-wrap');
   const startLbl = document.getElementById('ev-start-label');
-  if (btnSingle) btnSingle.classList.toggle('active', !isRange);
-  if (btnRange) btnRange.classList.toggle('active', isRange);
-  if (startLbl) startLbl.textContent = isRange ? 'Startdatum (Ab):' : 'Datum:';
+  if (sw) { sw.classList.toggle('on', isRange); sw.setAttribute('aria-checked', String(isRange)); }
+  if (startLbl) startLbl.textContent = isRange ? 'Von' : 'Datum';
   if (wrap) {
-    wrap.style.display = isRange ? 'block' : 'none';
+    wrap.style.display = isRange ? 'flex' : 'none';
     if (isRange) {
       const startVal = document.getElementById('ev-date')?.value;
       const endInput = document.getElementById('ev-end-date');
-      if (startVal && endInput && (!endInput.value || endInput.value < startVal)) endInput.value = startVal;
+      if (startVal && endInput && (!endInput.value || endInput.value <= startVal)) {
+        const d = new Date(startVal + 'T00:00'); d.setDate(d.getDate() + 1);
+        endInput.value = localDateStr(d);
+        endInput.dispatchEvent(new Event('change'));
+      }
       if (typeof enhanceDateTimeInputs === 'function') enhanceDateTimeInputs(wrap);
     }
   }
 }
 function toggleEventTime() {
-  const btn = document.getElementById('ev-time-toggle');
+  const sw = document.getElementById('ev-time-switch');
   const wrap = document.getElementById('ev-time-wrap');
-  if (wrap) {
-    wrap.style.display = 'block';
-    if (btn) btn.style.display = 'none';
-    if (typeof enhanceDateTimeInputs === 'function') enhanceDateTimeInputs(wrap);
-  }
+  if (!sw || !wrap) return;
+  const on = !sw.classList.contains('on');
+  sw.classList.toggle('on', on);
+  sw.setAttribute('aria-checked', String(on));
+  wrap.style.display = on ? 'flex' : 'none';
+  if (on && typeof enhanceDateTimeInputs === 'function') enhanceDateTimeInputs(wrap);
 }
-function toggleEventMore() {
-  const wrap = document.getElementById('ev-more-wrap');
-  const toggleWrap = document.getElementById('ev-more-toggle-wrap');
-  if (wrap) wrap.style.display = 'block';
-  if (toggleWrap) toggleWrap.style.display = 'none';
+function calEventFormRange() {
+  return Boolean(document.getElementById('ev-range-switch')?.classList.contains('on'));
+}
+function calEventFormTime() {
+  if (!document.getElementById('ev-time-switch')?.classList.contains('on')) return null;
+  const v = document.getElementById('ev-time')?.value;
+  return v || null;
 }
 
 function calAttachmentFields() {
@@ -2432,104 +2492,122 @@ function removeCalFile(idx) {
   renderCalFilePreview();
 }
 
+// Ein Formular fuer Neu und Bearbeiten: Titel oben, Kategorie als Chips,
+// "Wann" und "Details" als ruhige Karten. Felder-IDs bleiben gleich, damit
+// saveEvent/saveEditedEvent sie wie bisher auslesen.
+function calEventTypeChoices() {
+  return [
+    { value: 'other', label: 'Sonstiges', icon: 'calendar' },
+    { value: 'exam', label: 'Klassenarbeit', icon: 'pencil-line' },
+    { value: 'trip', label: 'Ausflug', icon: 'bus' },
+    { value: 'holiday', label: 'Ferien', icon: 'sun' },
+    { value: 'personal', label: 'Persönlich', icon: 'lock' },
+    ...calMyCategories().map(c => ({ value: 'cat' + c.id, label: c.name, icon: 'users', color: c.color })),
+  ];
+}
+function calEventTypeHint(value) {
+  if (value === 'personal') return 'Nur du siehst diesen Termin.';
+  if (/^cat\d+$/.test(value)) return 'Nur Mitglieder von „' + (CAL_TYPE_LABEL[value] || 'dieser Gruppe') + '“ sehen diesen Termin.';
+  return 'Die ganze Klasse sieht diesen Termin.';
+}
+function calEventFormHtml(o) {
+  const subOpts = (calSubjects || []).map(s =>
+    `<option value="${s.id}"${s.id === o.subjectId ? ' selected' : ''}>${escapeHtml(s.name || s.short_name || '')}</option>`).join('');
+  const chips = calEventTypeChoices().map(t => {
+    const col = t.color || CAL_TYPE_SOLID[t.value] || CAL_TYPE_SOLID.other;
+    const on = t.value === o.type;
+    return `<button type="button" class="ev-type-chip${on ? ' on' : ''}" data-type="${t.value}" style="--chip:${escapeHtml(col)};" onclick="calPickEventType('${t.value}')">
+      <i data-lucide="${t.icon}"></i><span>${escapeHtml(t.label)}</span></button>`;
+  }).join('');
+  return `
+    <div class="ev-sheet-head">
+      <div class="sheet-title" style="margin:0;">${o.heading}</div>
+    </div>
+    <input class="ev-title-input" id="ev-title" placeholder="Titel hinzufügen" autocomplete="off" value="${escapeHtml(o.title || '')}">
+
+    <div class="ev-section-label">Kategorie</div>
+    <input type="hidden" id="ev-type" value="${o.type}">
+    <div class="ev-type-chips" id="ev-type-chips">${chips}</div>
+    <div class="ev-type-hint" id="ev-type-hint">${escapeHtml(calEventTypeHint(o.type))}</div>
+    <div id="ev-subject-row" class="m3-field" style="display:${o.type === 'exam' ? 'block' : 'none'};margin-top:10px;">
+      <select class="m3-select" id="ev-subject">
+        <option value="">Fach auswählen (optional)</option>${subOpts}
+      </select>
+    </div>
+
+    <div class="ev-section-label">Wann</div>
+    <div class="ev-card">
+      <div class="ev-row">
+        <div class="ev-row-label"><i data-lucide="calendar"></i><span id="ev-start-label">${o.isRange ? 'Von' : 'Datum'}</span></div>
+        <div class="ev-row-ctl"><input id="ev-date" type="date" value="${o.date}"></div>
+      </div>
+      <div class="ev-row" id="ev-end-date-wrap" style="display:${o.isRange ? 'flex' : 'none'};">
+        <div class="ev-row-label"><i data-lucide="calendar-check"></i><span>Bis einschließlich</span></div>
+        <div class="ev-row-ctl"><input id="ev-end-date" type="date" value="${o.endDate || o.date}"></div>
+      </div>
+      <div class="ev-row ev-row-switch" onclick="setEventRangeMode(!document.getElementById('ev-range-switch').classList.contains('on'))">
+        <div class="ev-row-label"><i data-lucide="calendar-range"></i><span>Mehrere Tage</span></div>
+        <div class="m3-switch${o.isRange ? ' on' : ''}" id="ev-range-switch" role="switch" aria-checked="${o.isRange}"></div>
+      </div>
+      <div class="ev-row ev-row-switch" onclick="toggleEventTime()">
+        <div class="ev-row-label"><i data-lucide="clock"></i><span>Uhrzeit</span></div>
+        <div class="m3-switch${o.time ? ' on' : ''}" id="ev-time-switch" role="switch" aria-checked="${Boolean(o.time)}"></div>
+      </div>
+      <div class="ev-row" id="ev-time-wrap" style="display:${o.time ? 'flex' : 'none'};">
+        <div class="ev-row-label"><i data-lucide="alarm-clock"></i><span>Beginn</span></div>
+        <div class="ev-row-ctl"><input id="ev-time" type="time" placeholder="Uhrzeit wählen" value="${o.time || ''}"></div>
+      </div>
+    </div>
+
+    <div class="ev-section-label">Details</div>
+    <div class="ev-card ev-card-pad">
+      <textarea class="ev-desc-input" id="ev-description" data-markdown rows="3" placeholder="Beschreibung (optional)">${escapeHtml(o.description || '')}</textarea>
+      <div class="ev-card-divider"></div>
+      <label class="ev-attach-btn">
+        <i data-lucide="paperclip"></i><span>Datei anhängen</span>
+        <input type="file" id="ev-file-input" multiple style="display:none;" onchange="calFilesSelected(this)">
+      </label>
+      <div id="ev-file-preview"></div>
+    </div>
+    ${sheetActions({ saveAction: o.saveAction })}
+  `;
+}
+function calPickEventType(value) {
+  const input = document.getElementById('ev-type');
+  if (input) input.value = value;
+  document.querySelectorAll('#ev-type-chips .ev-type-chip').forEach(b => b.classList.toggle('on', b.dataset.type === value));
+  const hint = document.getElementById('ev-type-hint');
+  if (hint) hint.textContent = calEventTypeHint(value);
+  const subRow = document.getElementById('ev-subject-row');
+  if (subRow) subRow.style.display = value === 'exam' ? 'block' : 'none';
+}
+
 async function openNewEventSheet(defaultDate, defaultTime) {
   await loadCalSubjects();
   const today = defaultDate || selectedCalDate || localDateStr(calWeekAnchor) || localDateStr();
-  const hasTime = Boolean(defaultTime);
-  const subOpts = (calSubjects || []).map(s => `<option value="${s.id}">${escapeHtml(s.name || s.short_name || '')}</option>`).join('');
-
-  openSheet(`
-    <div class="sheet-title" style="font-size:1.25rem;font-weight:800;color:#1c1b1f;margin-bottom:16px;">Neuer Termin</div>
-    <div class="m3-field">
-      <label class="m3-field-label">Titel des Termins:</label>
-      <input class="m3-input" id="ev-title" placeholder="z. B. Mathearbeit, Schulausflug, Zahnarzt...">
-    </div>
-    <div class="m3-field">
-      <label class="m3-field-label">Beschreibung (optional):</label>
-      <textarea class="m3-input" id="ev-description" data-markdown rows="3" placeholder="Weitere Details zum Termin..." style="resize:none;height:auto;font-family:inherit;line-height:1.4;"></textarea>
-    </div>
-    ${calAttachmentFields()}
-    <div class="m3-field" id="ev-start-date-wrap">
-      <label id="ev-start-label" class="m3-field-label">Datum:</label>
-      <input class="m3-input" id="ev-date" type="date" value="${today}">
-    </div>
-    <div id="ev-end-date-wrap" class="m3-field" style="display:none;">
-      <label class="m3-field-label">Enddatum (Bis einschließlich):</label>
-      <input class="m3-input" id="ev-end-date" type="date" value="${today}">
-    </div>
-    <div class="m3-field">
-      <label class="m3-field-label">Kategorie:</label>
-      <select class="m3-select" id="ev-type">
-        <option value="other">Sonstiges</option>
-        <option value="exam">Klassenarbeit</option>
-        <option value="trip">Ausflug / Klassenfahrt</option>
-        <option value="holiday">Ferien</option>
-        <option value="personal">Persönlich (nur für dich sichtbar)</option>
-        ${calCategoryOptionsHtml('')}
-      </select>
-    </div>
-    <div id="ev-subject-row" class="m3-field" style="display:none;">
-      <label class="m3-field-label">Fach für die Klassenarbeit:</label>
-      <select class="m3-select" id="ev-subject">
-        <option value="">Fach auswählen (optional)</option>
-        ${subOpts}
-      </select>
-    </div>
-    <div class="m3-field" id="ev-more-toggle-wrap" style="display:${hasTime ? 'none' : 'block'};">
-      <button type="button" id="ev-more-toggle" class="m3-inline-toggle m3-more-toggle" onclick="toggleEventMore()">
-        <span style="display:flex;align-items:center;gap:6px;"><i data-lucide="sliders-horizontal" style="width:16px;height:16px;"></i> Weitere Optionen</span>
-        <i data-lucide="chevron-down" style="width:16px;height:16px;"></i>
-      </button>
-    </div>
-    <div id="ev-more-wrap" style="display:${hasTime ? 'block' : 'none'};">
-      <div class="m3-field">
-        <label class="m3-field-label">Dauer:</label>
-        <div class="ev-segmented-wrap">
-          <button type="button" id="ev-mode-single" class="ev-seg-btn active" onclick="setEventRangeMode(false)">
-            <i data-lucide="calendar" style="width:16px;height:16px;"></i><span>Einzelner Tag</span>
-          </button>
-          <button type="button" id="ev-mode-range" class="ev-seg-btn" onclick="setEventRangeMode(true)">
-            <i data-lucide="calendar-range" style="width:16px;height:16px;"></i><span>Zeitraum (mehrere Tage)</span>
-          </button>
-        </div>
-      </div>
-      <div class="m3-field">
-        <button type="button" id="ev-time-toggle" class="m3-inline-toggle" style="display:${hasTime ? 'none' : 'flex'};" onclick="toggleEventTime()">
-          <i data-lucide="clock" style="width:16px;height:16px;"></i> + Uhrzeit hinzufügen (optional)
-        </button>
-        <div id="ev-time-wrap" style="display:${hasTime ? 'block' : 'none'};margin-top:6px;">
-          <label class="m3-field-label">Uhrzeit:</label>
-          <input class="m3-input" id="ev-time" type="time" placeholder="Uhrzeit (optional)" value="${defaultTime || ''}">
-        </div>
-      </div>
-    </div>
-    ${sheetActions({ saveAction: 'saveEvent()' })}
-  `);
+  openSheet(calEventFormHtml({
+    heading: 'Neuer Termin', type: 'other', date: today, endDate: today,
+    time: defaultTime || '', isRange: false, saveAction: 'saveEvent()',
+  }));
   calPendingFiles = [];
   renderCalFilePreview();
-
-  const typeEl = document.getElementById('ev-type');
-  const subRow = document.getElementById('ev-subject-row');
-  if (typeEl && subRow) {
-    typeEl.addEventListener('change', () => {
-      subRow.style.display = typeEl.value === 'exam' ? 'block' : 'none';
-    });
-  }
+  const t = document.getElementById('ev-title');
+  if (t && window.matchMedia('(pointer: fine)').matches) t.focus();
 }
 
 async function saveEvent() {
   const title = document.getElementById('ev-title').value.trim();
   const date = document.getElementById('ev-date').value;
-  if (!title || !date) { showToast('Titel und Datum erforderlich'); return; }
+  if (!title) { showToast('Bitte einen Titel eingeben'); document.getElementById('ev-title')?.focus(); return; }
+  if (!date) { showToast('Bitte ein Datum wählen'); return; }
   const description = document.getElementById('ev-description').value.trim() || null;
-  const isRange = document.getElementById('ev-mode-range')?.classList.contains('active');
+  const isRange = calEventFormRange();
   const endVal = document.getElementById('ev-end-date')?.value;
   const end_date = isRange && endVal && endVal >= date ? endVal : (isRange && endVal ? date : null);
   const { event_type, category_id } = calSplitType(document.getElementById('ev-type').value);
   const subEl = document.getElementById('ev-subject');
   const subject_id = (event_type === 'exam' && subEl && subEl.value) ? parseInt(subEl.value, 10) : null;
-  const timeEl = document.getElementById('ev-time');
-  const time = (timeEl && timeEl.value) ? timeEl.value : null;
+  const time = calEventFormTime();
   try {
     if (calUploading) { showToast('Dateien werden noch hochgeladen'); return; }
     await API.createEvent({ title, description, date, end_date, time, event_type, category_id, subject_id, attachments: calPendingFiles.slice() });
@@ -2549,106 +2627,30 @@ async function openEditEventSheet(eventId) {
   if (!ev) { showToast('Termin nicht gefunden'); return; }
 
   await loadCalSubjects();
-  const isRange = Boolean(ev.end_date && ev.end_date !== ev.date);
-  const subOpts = (calSubjects || []).map(s => {
-    const sel = s.id === ev.subject_id ? 'selected' : '';
-    return `<option value="${s.id}" ${sel}>${escapeHtml(s.name || s.short_name || '')}</option>`;
-  }).join('');
-  const typeOpts = [
-    { value: 'other', label: 'Sonstiges' },
-    { value: 'exam', label: 'Klassenarbeit' },
-    { value: 'trip', label: 'Ausflug / Klassenfahrt' },
-    { value: 'holiday', label: 'Ferien' },
-    { value: 'personal', label: 'Persönlich (nur für dich sichtbar)' },
-    ...calMyCategories().map(c => ({ value: 'cat' + c.id, label: escapeHtml(c.name) + ' (nur für Mitglieder)' })),
-  ].map(t => `<option value="${t.value}" ${t.value === ev.event_type ? 'selected' : ''}>${t.label}</option>`).join('');
-  const hasTime = Boolean(ev.time);
-  const hasMore = isRange || hasTime;
-
-  openSheet(`
-    <div class="sheet-title" style="font-size:1.25rem;font-weight:800;color:#1c1b1f;margin-bottom:16px;">Termin bearbeiten</div>
-    <div class="m3-field">
-      <label class="m3-field-label">Titel des Termins:</label>
-      <input class="m3-input" id="ev-title" placeholder="Titel" value="${escapeHtml(ev.title)}">
-    </div>
-    <div class="m3-field">
-      <label class="m3-field-label">Beschreibung (optional):</label>
-      <textarea class="m3-input" id="ev-description" data-markdown rows="3" placeholder="Weitere Details zum Termin..." style="resize:none;height:auto;font-family:inherit;line-height:1.4;">${escapeHtml(ev.description || '')}</textarea>
-    </div>
-    ${calAttachmentFields()}
-    <div class="m3-field" id="ev-start-date-wrap">
-      <label id="ev-start-label" class="m3-field-label">${isRange ? 'Startdatum (Ab):' : 'Datum:'}</label>
-      <input class="m3-input" id="ev-date" type="date" value="${ev.date}">
-    </div>
-    <div id="ev-end-date-wrap" class="m3-field" style="display:${isRange ? 'block' : 'none'};">
-      <label class="m3-field-label">Enddatum (Bis einschließlich):</label>
-      <input class="m3-input" id="ev-end-date" type="date" value="${ev.end_date || ev.date}">
-    </div>
-    <div class="m3-field">
-      <label class="m3-field-label">Kategorie:</label>
-      <select class="m3-select" id="ev-type">${typeOpts}</select>
-    </div>
-    <div id="ev-subject-row" class="m3-field" style="display:${ev.event_type === 'exam' ? 'block' : 'none'};">
-      <label class="m3-field-label">Fach für die Klassenarbeit:</label>
-      <select class="m3-select" id="ev-subject">
-        <option value="">Fach auswählen (optional)</option>${subOpts}
-      </select>
-    </div>
-    <div class="m3-field" id="ev-more-toggle-wrap" style="display:${hasMore ? 'none' : 'block'};">
-      <button type="button" id="ev-more-toggle" class="m3-inline-toggle m3-more-toggle" onclick="toggleEventMore()">
-        <span style="display:flex;align-items:center;gap:6px;"><i data-lucide="sliders-horizontal" style="width:16px;height:16px;"></i> Weitere Optionen</span>
-        <i data-lucide="chevron-down" style="width:16px;height:16px;"></i>
-      </button>
-    </div>
-    <div id="ev-more-wrap" style="display:${hasMore ? 'block' : 'none'};">
-      <div class="m3-field">
-        <label class="m3-field-label">Dauer:</label>
-        <div class="ev-segmented-wrap">
-          <button type="button" id="ev-mode-single" class="ev-seg-btn ${!isRange ? 'active' : ''}" onclick="setEventRangeMode(false)">
-            <i data-lucide="calendar" style="width:16px;height:16px;"></i><span>Einzelner Tag</span>
-          </button>
-          <button type="button" id="ev-mode-range" class="ev-seg-btn ${isRange ? 'active' : ''}" onclick="setEventRangeMode(true)">
-            <i data-lucide="calendar-range" style="width:16px;height:16px;"></i><span>Zeitraum (mehrere Tage)</span>
-          </button>
-        </div>
-      </div>
-      <div class="m3-field">
-        <button type="button" id="ev-time-toggle" class="m3-inline-toggle" style="display:${hasTime ? 'none' : 'flex'};" onclick="toggleEventTime()">
-          <i data-lucide="clock" style="width:16px;height:16px;"></i> + Uhrzeit hinzufügen (optional)
-        </button>
-        <div id="ev-time-wrap" style="display:${hasTime ? 'block' : 'none'};margin-top:6px;">
-          <label class="m3-field-label">Uhrzeit:</label>
-          <input class="m3-input" id="ev-time" type="time" placeholder="Uhrzeit (optional)" value="${ev.time || ''}">
-        </div>
-      </div>
-    </div>
-    ${sheetActions({ saveAction: `saveEditedEvent(${ev.id})` })}
-  `);
+  openSheet(calEventFormHtml({
+    heading: 'Termin bearbeiten', title: ev.title, description: ev.description,
+    type: ev.event_type || 'other', subjectId: ev.subject_id,
+    date: ev.date, endDate: ev.end_date || ev.date, time: ev.time || '',
+    isRange: Boolean(ev.end_date && ev.end_date !== ev.date),
+    saveAction: `saveEditedEvent(${ev.id})`,
+  }));
   calPendingFiles = (ev.attachments || []).map(a => ({ url: a.url, type: a.type || 'file', name: a.name || 'Datei' }));
   renderCalFilePreview();
-
-  const typeEl = document.getElementById('ev-type');
-  const subRow = document.getElementById('ev-subject-row');
-  if (typeEl && subRow) {
-    typeEl.addEventListener('change', () => {
-      subRow.style.display = typeEl.value === 'exam' ? 'block' : 'none';
-    });
-  }
 }
 
 async function saveEditedEvent(eventId) {
   const title = document.getElementById('ev-title').value.trim();
   const date = document.getElementById('ev-date').value;
-  if (!title || !date) { showToast('Titel und Datum erforderlich'); return; }
+  if (!title) { showToast('Bitte einen Titel eingeben'); document.getElementById('ev-title')?.focus(); return; }
+  if (!date) { showToast('Bitte ein Datum wählen'); return; }
   const description = document.getElementById('ev-description').value.trim() || null;
-  const isRange = document.getElementById('ev-mode-range')?.classList.contains('active');
+  const isRange = calEventFormRange();
   const endVal = document.getElementById('ev-end-date')?.value;
   const end_date = isRange && endVal && endVal >= date ? endVal : (isRange && endVal ? date : null);
   const { event_type, category_id } = calSplitType(document.getElementById('ev-type').value);
   const subEl = document.getElementById('ev-subject');
   const subject_id = (event_type === 'exam' && subEl && subEl.value) ? parseInt(subEl.value, 10) : null;
-  const timeEl = document.getElementById('ev-time');
-  const time = (timeEl && timeEl.value) ? timeEl.value : null;
+  const time = calEventFormTime();
   try {
     if (calUploading) { showToast('Dateien werden noch hochgeladen'); return; }
     await API.updateEvent(eventId, { title, description, date, end_date, time, event_type, category_id, subject_id, attachments: calPendingFiles.slice() });
