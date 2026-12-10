@@ -28,4 +28,5 @@ if [ "${MEALVIEW_ENABLED:-1}" != "0" ]; then
   ) &
 fi
 
-exec uvicorn backend.main:app --host 0.0.0.0 --port 8000
+# offene Chat-Verbindungen sollen einen Neustart nicht aufhalten
+exec uvicorn backend.main:app --host 0.0.0.0 --port 8000 --timeout-graceful-shutdown 3

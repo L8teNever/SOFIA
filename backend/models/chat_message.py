@@ -29,4 +29,6 @@ class ChatMessage(Base):
     external_url = Column(String, nullable=True)
     is_edited = Column(Boolean, default=False, nullable=False)
     is_deleted = Column(Boolean, default=False, nullable=False)
+    # Kennung vom Gerät (siehe _migrate_columns), damit ein erneuter Sendeversuch nicht doppelt ankommt
+    client_id = Column(String, nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())

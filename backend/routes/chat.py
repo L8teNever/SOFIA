@@ -1,9 +1,11 @@
 from fastapi import APIRouter, Depends, HTTPException, Request, UploadFile, File
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select, and_, func
-from backend.database import get_db
+from sqlalchemy.exc import IntegrityError
+from backend.database import get_db, AsyncSessionLocal
 from backend.auth import get_current_user
+from backend.services import chat_live
 from backend.models.chat_conversation import ChatConversation
 from backend.models.chat_participant import ChatParticipant
 from backend.models.chat_message import ChatMessage
@@ -24,11 +26,63 @@ from backend.services.virus_scanner import scan_file
 from backend.routes.users import _compress_avatar, AVATAR_DIR_NAME
 from datetime import datetime, timezone
 from typing import List, Optional
-import logging, os, uuid, aiofiles, httpx
+import asyncio, logging, os, time, uuid, aiofiles, httpx
 
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/v1/chat", tags=["chat"])
+
+
+# ---------------- Live-Kanal (siehe backend/services/chat_live.py) ----------------
+
+async def _participant_ids(db: AsyncSession, conversation_id: int) -> List[int]:
+    res = await db.execute(select(ChatParticipant.user_id).where(ChatParticipant.conversation_id == conversation_id))
+    return [r[0] for r in res.all()]
+
+
+async def _publish_conv(db: AsyncSession, conversation_id: int, event: dict) -> None:
+    """Allen in diesem Chat (auch den eigenen anderen Geräten) ein kleines Ereignis schicken."""
+    try:
+        chat_live.publish(await _participant_ids(db, conversation_id), {**event, "c": conversation_id})
+    except Exception as e:  # Live ist nur Komfort, darf nie das Speichern kaputt machen
+        logger.warning("Chat live publish failed: %s", e)
+
+
+STREAM_PING_S = 25        # unter dem Leerlauf-Limit von Cloudflare (100 s)
+STREAM_MAX_S = 5 * 60     # danach baut die App die Verbindung von selbst neu auf (räumt tote Verbindungen sicher ab)
+
+
+@router.get("/stream")
+async def chat_stream(request: Request):
+    """Server-Sent Events, nur solange der Chat sichtbar ist (die App schließt die
+    Verbindung im Hintergrund). Benutzer wird in einer kurzen eigenen DB-Sitzung
+    ermittelt – eine offene Verbindung darf keine DB-Verbindung festhalten."""
+    async with AsyncSessionLocal() as db:
+        user = await get_current_user(request, db)
+        user_id = user.id
+
+    q = chat_live.subscribe(user_id)
+
+    async def gen():
+        started = time.monotonic()
+        try:
+            yield "retry: 3000\n: hallo\n\n"
+            while time.monotonic() - started < STREAM_MAX_S:
+                try:
+                    data = await asyncio.wait_for(q.get(), STREAM_PING_S)
+                    yield f"data: {data}\n\n"
+                except asyncio.TimeoutError:
+                    if await request.is_disconnected():
+                        break
+                    yield 'data: {"type":"ping"}\n\n'   # als Ereignis, damit die App merkt, dass die Verbindung noch lebt
+        finally:
+            chat_live.unsubscribe(user_id, q)
+
+    return StreamingResponse(gen(), media_type="text/event-stream", headers={
+        "Cache-Control": "no-cache, no-transform",
+        "X-Accel-Buffering": "no",
+        "Connection": "keep-alive",
+    })
 
 async def _require_participant(db: AsyncSession, conversation_id: int, current_user: User) -> ChatConversation:
     """The actual authorization boundary for chat — a participant row for
@@ -270,6 +324,7 @@ async def create_conversation(data: ChatConversationCreate, db: AsyncSession = D
         db.add(ChatParticipant(conversation_id=conv.id, user_id=uid))
     await db.commit()
     await db.refresh(conv)
+    await _publish_conv(db, conv.id, {"type": "conv"})
 
     participants = await _participants_out(db, conv.id)
     return ChatConversationOut(
@@ -278,15 +333,27 @@ async def create_conversation(data: ChatConversationCreate, db: AsyncSession = D
     )
 
 @router.get("/conversations/{conversation_id}/messages", response_model=List[ChatMessageOut])
-async def list_messages(conversation_id: int, before: Optional[int] = None, db: AsyncSession = Depends(get_db), current_user: User = Depends(get_current_user)):
+async def list_messages(conversation_id: int, before: Optional[int] = None, after: Optional[int] = None, db: AsyncSession = Depends(get_db), current_user: User = Depends(get_current_user)):
     await _require_participant(db, conversation_id, current_user)
+    return await _messages_out(db, conversation_id, current_user, before=before, after=after)
 
+
+async def _messages_out(db: AsyncSession, conversation_id: int, current_user: User, before: Optional[int] = None,
+                        after: Optional[int] = None, ids: Optional[List[int]] = None) -> List[ChatMessageOut]:
     query = select(ChatMessage).where(ChatMessage.conversation_id == conversation_id)
-    if before:
-        query = query.where(ChatMessage.id < before)
-    query = query.order_by(ChatMessage.created_at.desc()).limit(100)
+    if ids is not None:
+        query = query.where(ChatMessage.id.in_(ids)).order_by(ChatMessage.id)
+    elif after:
+        # nur das Neue seit der letzten bekannten Nachricht (kleine Antwort beim Live-Nachladen)
+        query = query.where(ChatMessage.id > after).order_by(ChatMessage.id).limit(200)
+    else:
+        if before:
+            query = query.where(ChatMessage.id < before)
+        query = query.order_by(ChatMessage.created_at.desc(), ChatMessage.id.desc()).limit(100)
     result = await db.execute(query)
-    messages = list(reversed(result.scalars().all()))
+    messages = list(result.scalars().all())
+    if ids is None and not after:
+        messages.reverse()
 
     sender_ids = {m.sender_id for m in messages}
     senders = {}
@@ -314,9 +381,88 @@ async def list_messages(conversation_id: int, before: Optional[int] = None, db: 
             reactions=[] if m.is_deleted else reactions.get(m.id, []),
             is_edited=bool(m.is_edited),
             is_deleted=bool(m.is_deleted),
+            client_id=m.client_id,
             created_at=m.created_at,
         ) for m in messages
     ]
+
+_bg_tasks: set = set()
+
+
+def _spawn(coro) -> None:
+    t = asyncio.create_task(coro)
+    _bg_tasks.add(t)
+    t.add_done_callback(_bg_tasks.discard)
+
+
+async def _notify_new_message(conversation_id: int, sender_id: int, sender_name: str, msg_type: str,
+                              text: Optional[str], file_name: Optional[str], external_url: Optional[str]) -> None:
+    try:
+        async with AsyncSessionLocal() as db:
+            others_result = await db.execute(
+                select(User, ChatParticipant.is_muted).join(ChatParticipant, ChatParticipant.user_id == User.id)
+                .where(ChatParticipant.conversation_id == conversation_id, ChatParticipant.user_id != sender_id)
+            )
+            all_others = others_result.all()
+            mentioned_users = []
+            normal_unmuted = []
+            text_lower = (text or "").lower() if msg_type == "text" else ""
+
+            for u, muted in all_others:
+                u_name = (u.display_name or u.name or "").lower()
+                u_first = u_name.split()[0] if u_name else ""
+                is_mentioned = False
+                if text_lower and u_name and (f"@{u_name}" in text_lower or (u_first and f"@{u_first}" in text_lower)):
+                    is_mentioned = True
+
+                ns = await get_user_settings(db, u.id)
+                if ns.enabled and ns.chat_new:
+                    if is_mentioned:
+                        mentioned_users.append(u)
+                    elif not muted:
+                        normal_unmuted.append(u)
+
+            conv_info = await db.execute(select(ChatConversation).where(ChatConversation.id == conversation_id))
+            conv_row = conv_info.scalar_one_or_none()
+            group_prefix = f" [{conv_row.name}]" if conv_row and conv_row.is_group and conv_row.name else ""
+
+            if msg_type == "text":
+                preview = text
+            elif msg_type == "image" and (external_url or (file_name and file_name.lower().endswith(".gif"))):
+                preview = "👾 GIF"
+            elif msg_type == "image":
+                preview = "📷 Bild"
+            elif msg_type == "file":
+                preview = "📎 Datei"
+            elif msg_type == "voice":
+                preview = "🎤 Sprachnachricht"
+            elif msg_type == "poll":
+                preview = "📊 Umfrage: " + (text or "")
+            else:
+                preview = "Neue Nachricht"
+
+            try:
+                if mentioned_users:
+                    await push_to_users(
+                        db, mentioned_users,
+                        title=f"{sender_name}{group_prefix} hat dich erwähnt",
+                        body=preview or "Erwähnung in einer Nachricht",
+                        tag=f"chat-{conversation_id}",
+                        url=f"/chat/{conversation_id}",
+                    )
+                if normal_unmuted:
+                    await push_to_users(
+                        db, normal_unmuted,
+                        title=f"{sender_name}{group_prefix}",
+                        body=preview or "Neue Nachricht",
+                        tag=f"chat-{conversation_id}",
+                        url=f"/chat/{conversation_id}",
+                    )
+            except Exception as e:
+                logger.warning("Chat push notification failed: %s", e)
+
+    except Exception as e:
+        logger.warning("Chat push (background) failed: %s", e)
 
 @router.post("/conversations/{conversation_id}/messages", response_model=ChatMessageOut)
 async def send_message(conversation_id: int, data: ChatMessageCreate, db: AsyncSession = Depends(get_db), current_user: User = Depends(get_current_user)):
@@ -333,6 +479,15 @@ async def send_message(conversation_id: int, data: ChatMessageCreate, db: AsyncS
     elif data.msg_type not in ("text", "poll") and not data.storage_filename and not data.external_url:
         raise HTTPException(400, "Datei fehlt")
 
+    client_id = (data.client_id or "").strip()[:64] or None
+    if client_id:
+        # Schon angekommen (Antwort ging unterwegs verloren, App schickt nochmal): dieselbe Nachricht zurückgeben
+        dup = await db.execute(select(ChatMessage.id).where(ChatMessage.sender_id == current_user.id, ChatMessage.client_id == client_id))
+        dup_id = dup.scalar_one_or_none()
+        if dup_id:
+            same = await db.execute(select(ChatMessage.conversation_id).where(ChatMessage.id == dup_id))
+            return (await _messages_out(db, same.scalar_one(), current_user, ids=[dup_id]))[0]
+
     reply_to_id = None
     if data.reply_to_id:
         orig_result = await db.execute(select(ChatMessage).where(
@@ -346,10 +501,19 @@ async def send_message(conversation_id: int, data: ChatMessageCreate, db: AsyncS
         text=data.text, storage_filename=data.storage_filename, file_name=data.file_name,
         file_size=data.file_size, mime_type=data.mime_type, reply_to_id=reply_to_id,
         poll_multi=data.poll_multi if data.msg_type == "poll" else False,
-        external_url=data.external_url,
+        external_url=data.external_url, client_id=client_id,
     )
+    uid = current_user.id
     db.add(msg)
-    await db.flush()
+    try:
+        await db.flush()
+    except IntegrityError:
+        # zwei Versuche gleichzeitig: der andere war schneller
+        await db.rollback()
+        await db.refresh(current_user)   # nach dem Rollback sonst nicht mehr lesbar
+        dup = await db.execute(select(ChatMessage).where(ChatMessage.sender_id == uid, ChatMessage.client_id == client_id))
+        prev = dup.scalar_one()
+        return (await _messages_out(db, prev.conversation_id, current_user, ids=[prev.id]))[0]
 
     poll_out = None
     if data.msg_type == "poll":
@@ -375,67 +539,9 @@ async def send_message(conversation_id: int, data: ChatMessageCreate, db: AsyncS
     )
     await db.commit()
 
-    others_result = await db.execute(
-        select(User, ChatParticipant.is_muted).join(ChatParticipant, ChatParticipant.user_id == User.id)
-        .where(ChatParticipant.conversation_id == conversation_id, ChatParticipant.user_id != current_user.id)
-    )
-    all_others = others_result.all()
-    mentioned_users = []
-    normal_unmuted = []
-    text_lower = (data.text or "").lower() if data.msg_type == "text" else ""
-
-    for u, muted in all_others:
-        u_name = (u.display_name or u.name or "").lower()
-        u_first = u_name.split()[0] if u_name else ""
-        is_mentioned = False
-        if text_lower and u_name and (f"@{u_name}" in text_lower or (u_first and f"@{u_first}" in text_lower)):
-            is_mentioned = True
-
-        ns = await get_user_settings(db, u.id)
-        if ns.enabled and ns.chat_new:
-            if is_mentioned:
-                mentioned_users.append(u)
-            elif not muted:
-                normal_unmuted.append(u)
-
-    conv_info = await db.execute(select(ChatConversation).where(ChatConversation.id == conversation_id))
-    conv_row = conv_info.scalar_one_or_none()
-    group_prefix = f" [{conv_row.name}]" if conv_row and conv_row.is_group and conv_row.name else ""
-
-    if data.msg_type == "text":
-        preview = data.text
-    elif data.msg_type == "image" and (data.external_url or (data.file_name and data.file_name.lower().endswith(".gif"))):
-        preview = "👾 GIF"
-    elif data.msg_type == "image":
-        preview = "📷 Bild"
-    elif data.msg_type == "file":
-        preview = "📎 Datei"
-    elif data.msg_type == "voice":
-        preview = "🎤 Sprachnachricht"
-    elif data.msg_type == "poll":
-        preview = "📊 Umfrage: " + (data.text or "")
-    else:
-        preview = "Neue Nachricht"
-
-    try:
-        if mentioned_users:
-            await push_to_users(
-                db, mentioned_users,
-                title=f"{current_user.name}{group_prefix} hat dich erwähnt",
-                body=preview or "Erwähnung in einer Nachricht",
-                tag=f"chat-{conversation_id}",
-                url="/chat",
-            )
-        if normal_unmuted:
-            await push_to_users(
-                db, normal_unmuted,
-                title=f"{current_user.name}{group_prefix}",
-                body=preview or "Neue Nachricht",
-                tag=f"chat-{conversation_id}",
-                url="/chat",
-            )
-    except Exception as e:
-        logger.warning("Chat push notification failed: %s", e)
+    await _publish_conv(db, conversation_id, {"type": "msg", "id": msg.id})
+    # Push erst nach der Antwort: Senden fühlt sich sofort an, auch wenn das Zustellen an viele Handys dauert
+    _spawn(_notify_new_message(conversation_id, current_user.id, current_user.name, data.msg_type, data.text, data.file_name, data.external_url))
 
     reply_out = None
     if msg.reply_to_id:
@@ -447,7 +553,7 @@ async def send_message(conversation_id: int, data: ChatMessageCreate, db: AsyncS
         sender_name=current_user.name, sender_avatar=current_user.avatar_url,
         msg_type=msg.msg_type, text=msg.text,
         file_name=msg.file_name, file_size=msg.file_size, mime_type=msg.mime_type, external_url=msg.external_url,
-        poll=poll_out, reply_to=reply_out, is_edited=False, is_deleted=False, created_at=msg.created_at,
+        poll=poll_out, reply_to=reply_out, is_edited=False, is_deleted=False, client_id=msg.client_id, created_at=msg.created_at,
     )
 
 @router.patch("/conversations/{conversation_id}/messages/{message_id}", response_model=ChatMessageOut)
@@ -472,6 +578,7 @@ async def edit_message(conversation_id: int, message_id: int, data: ChatMessageU
     msg.is_edited = True
     await db.commit()
     await db.refresh(msg)
+    await _publish_conv(db, conversation_id, {"type": "upd", "id": msg.id})
 
     reply_out = None
     if msg.reply_to_id:
@@ -516,6 +623,7 @@ async def delete_message(conversation_id: int, message_id: int, db: AsyncSession
     msg.mime_type = None
     msg.external_url = None
     await db.commit()
+    await _publish_conv(db, conversation_id, {"type": "upd", "id": msg.id})
     return {"ok": True}
 
 @router.patch("/conversations/{conversation_id}", response_model=ChatConversationOut)
@@ -532,6 +640,7 @@ async def update_conversation(conversation_id: int, data: ChatGroupUpdate, db: A
         conv.avatar_url = data.avatar_url
     await db.commit()
     await db.refresh(conv)
+    await _publish_conv(db, conv.id, {"type": "conv"})
     participants = await _participants_out(db, conv.id)
     return ChatConversationOut(
         id=conv.id, is_group=conv.is_group, name=conv.name, avatar_url=conv.avatar_url,
@@ -563,6 +672,7 @@ async def upload_group_avatar(conversation_id: int, file: UploadFile = File(...)
     conv.avatar_url = f"/uploads/{AVATAR_DIR_NAME}/{filename}"
     await db.commit()
     await db.refresh(conv)
+    await _publish_conv(db, conv.id, {"type": "conv"})
     participants = await _participants_out(db, conv.id)
     return ChatConversationOut(
         id=conv.id, is_group=conv.is_group, name=conv.name, avatar_url=conv.avatar_url,
@@ -607,6 +717,7 @@ async def vote_poll(conversation_id: int, message_id: int, data: ChatVoteCreate,
         )
         db.add(ChatPollVote(message_id=message_id, option_id=data.option_id, user_id=current_user.id))
     await db.commit()
+    await _publish_conv(db, conversation_id, {"type": "upd", "id": message_id})
 
     polls = await _polls_out(db, [msg], current_user)
     return polls[msg.id]
@@ -624,6 +735,7 @@ async def mark_read(conversation_id: int, db: AsyncSession = Depends(get_db), cu
         .values(last_read_at=datetime.now(timezone.utc).replace(tzinfo=None))
     )
     await db.commit()
+    chat_live.publish([current_user.id], {"type": "read", "c": conversation_id})   # andere eigene Geräte: Zähler weg
     return {"ok": True}
 
 @router.post("/conversations/{conversation_id}/mute")
@@ -666,6 +778,7 @@ async def react_to_message(conversation_id: int, message_id: int, data: ChatReac
     else:
         db.add(ChatMessageReaction(message_id=message_id, user_id=current_user.id, emoji=data.emoji))
     await db.commit()
+    await _publish_conv(db, conversation_id, {"type": "upd", "id": message_id})
 
     reactions = await _reactions_out(db, [msg], current_user)
     return reactions.get(message_id, [])

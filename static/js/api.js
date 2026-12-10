@@ -131,7 +131,7 @@ const API = {
   auditLogs:     (p)      => API.get('/admin/audit-logs' + (p ? `?${new URLSearchParams(p)}` : '')),
   chatConversations:    ()          => API.get('/chat/conversations'),
   createChatConversation: (d)       => API.post('/chat/conversations', d),
-  chatMessages:         (id, before) => API.get(`/chat/conversations/${id}/messages` + (before ? `?before=${before}` : '')),
+  chatMessages:         (id, before, after) => API.get(`/chat/conversations/${id}/messages` + (before ? `?before=${before}` : after ? `?after=${after}` : '')),
   sendChatMessage:      (id, d)     => API.post(`/chat/conversations/${id}/messages`, d),
   markChatRead:         (id)        => API.post(`/chat/conversations/${id}/read`),
   voteChatPoll:         (convId, msgId, optionId) => API.post(`/chat/conversations/${convId}/messages/${msgId}/vote`, { option_id: optionId }),

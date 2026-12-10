@@ -125,6 +125,11 @@ async def _migrate_columns(conn):
         await conn.execute(text("ALTER TABLE chat_messages ADD COLUMN is_edited BOOLEAN DEFAULT 0"))
     if "is_deleted" not in existing_cm:
         await conn.execute(text("ALTER TABLE chat_messages ADD COLUMN is_deleted BOOLEAN DEFAULT 0"))
+    if "client_id" not in existing_cm:
+        # Vom Handy erzeugte Kennung je Nachricht: schickt die App eine Nachricht nach
+        # Verbindungsabbruch nochmal, kommt sie trotzdem nur einmal an.
+        await conn.execute(text("ALTER TABLE chat_messages ADD COLUMN client_id TEXT"))
+    await conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ux_chat_messages_client ON chat_messages(sender_id, client_id)"))
 
     result_ns = await conn.execute(text("PRAGMA table_info(user_notification_settings)"))
     existing_ns = {row[1] for row in result_ns.fetchall()}

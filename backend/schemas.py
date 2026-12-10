@@ -290,6 +290,7 @@ class ChatMessageOut(BaseModel):
     reactions: List[ChatReactionOut] = []
     is_edited: bool = False
     is_deleted: bool = False
+    client_id: Optional[str] = None
     created_at: datetime
 
 class ChatMessageCreate(BaseModel):
@@ -303,6 +304,7 @@ class ChatMessageCreate(BaseModel):
     poll_options: Optional[List[str]] = None
     poll_multi: bool = False
     reply_to_id: Optional[int] = None
+    client_id: Optional[str] = None
 
 class ChatMessageUpdate(BaseModel):
     text: str

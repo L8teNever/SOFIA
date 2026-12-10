@@ -176,10 +176,17 @@ async function init_chat() {
       }
     }
 
+    // Zuletzt bekannte Liste sofort zeigen, frische kommt gleich danach
+    if (!subTarget) {
+      const cached = chatListCacheRead();
+      if (cached.length) { chatConversations = cached; renderChatList(); }
+    }
+
     [chatConversations, chatClassUsers] = await Promise.all([
-      API.chatConversations().catch(() => []),
+      API.chatConversations().catch(() => (chatConversations.length ? chatConversations : [])),
       API.classUsers().catch(() => []),
     ]);
+    chatListCacheSave();
     startChatListPolling();
 
     if (subTarget) {
@@ -209,23 +216,313 @@ function chatHeaderBack() {
   }
 }
 
-// --- Chat list polling ---
+// --- Live, Speicher, Warteschlange (Akku sparen) ---
+// Solange der Chat sichtbar ist, hält die App EINE Verbindung zum Server offen
+// (/api/v1/chat/stream). Der Server meldet nur „in Chat X ist etwas neu“, die App
+// holt dann gezielt das Neue. Kein Nachfragen alle paar Sekunden mehr.
+// App im Hintergrund oder Chat verlassen: Verbindung zu, keine Timer – das Handy
+// schläft. Neue Nachrichten kommen dann wie bisher als Push-Benachrichtigung.
+// Liegt auf window, weil die Seite beim erneuten Öffnen ihr Skript neu ausführt.
+const CHAT_LIVE = window._chatLive || (window._chatLive = {
+  es: null, fallbackT: null, retryT: null, listT: null, openT: null, readT: null,
+  watchT: null, lastAt: 0, openMode: null, syncConv: null, syncId: 0, flushT: null, flushing: false, flushDelay: 5000, hooked: false, cache: new Map(),
+});
 
-function startChatListPolling() {
-  if (chatListPollInterval) clearInterval(chatListPollInterval);
-  chatListPollInterval = setInterval(async () => {
-    if (!document.getElementById('chat-conversations-list')) {
-      clearInterval(chatListPollInterval); chatListPollInterval = null; return;
-    }
-    if (document.hidden) return;
-    const fresh = await API.chatConversations().catch(() => null);
-    if (!fresh || !document.getElementById('chat-conversations-list')) return;
-    if (JSON.stringify(fresh) !== JSON.stringify(chatConversations)) {
-      chatConversations = fresh;
-      if (chatCurrentConversationId === null && !chatInfoViewActive) renderChatList();
-    }
-  }, 15000);
+function chatPageAlive() {
+  return (typeof currentPage === 'undefined' || currentPage === 'chat') && !!document.getElementById('chat-messages-scroll');
 }
+
+function chatLiveStart() {
+  if (document.hidden || !chatPageAlive() || CHAT_LIVE.es) return;
+  chatLiveHook();
+  if (!('EventSource' in window)) { chatFallbackPoll(true); return; }
+  clearTimeout(CHAT_LIVE.retryT); CHAT_LIVE.retryT = null;
+  let opened = false;
+  const es = new EventSource('/api/v1/chat/stream');
+  CHAT_LIVE.es = es;
+  CHAT_LIVE.lastAt = Date.now();
+  // Wächter: Der Server meldet sich alle 25 s. Bleibt er länger still (WLAN-Wechsel,
+  // Verbindung hängt beim Aufbau), langsam nachfragen und die Verbindung neu aufbauen.
+  clearInterval(CHAT_LIVE.watchT);
+  CHAT_LIVE.watchT = setInterval(() => {
+    if (document.hidden || !chatPageAlive()) { chatLiveStop(); return; }
+    const still = Date.now() - CHAT_LIVE.lastAt;
+    if (es.readyState !== EventSource.OPEN && still > 9000 && !CHAT_LIVE.fallbackT) { chatCatchUp(); chatFallbackPoll(true); }
+    if (still > 60000 && CHAT_LIVE.es === es) {
+      es.close(); CHAT_LIVE.es = null;
+      chatCatchUp();
+      chatLiveStart();
+    }
+  }, 10000);
+  es.onopen = () => {
+    CHAT_LIVE.lastAt = Date.now();
+    chatFallbackPoll(false);
+    if (opened) chatCatchUp();   // nach Neuaufbau (Netz weg, Server neu): Verpasstes holen
+    opened = true;
+    chatOutboxFlush();
+  };
+  es.onmessage = (e) => {
+    CHAT_LIVE.lastAt = Date.now();
+    if (!chatPageAlive()) { chatLiveStop(); return; }
+    let d;
+    try { d = JSON.parse(e.data); } catch { return; }
+    chatOnLiveEvent(d);
+  };
+  es.onerror = () => {
+    // CONNECTING = Browser versucht es selbst nochmal. CLOSED = Server hat abgelehnt:
+    // dann langsam nachfragen und später neu verbinden.
+    if (es.readyState !== EventSource.CLOSED) return;
+    if (CHAT_LIVE.es === es) CHAT_LIVE.es = null;
+    chatFallbackPoll(true);
+    clearTimeout(CHAT_LIVE.retryT);
+    CHAT_LIVE.retryT = setTimeout(chatLiveStart, 30000);
+  };
+}
+
+function chatLiveStop() {
+  if (CHAT_LIVE.es) { CHAT_LIVE.es.close(); CHAT_LIVE.es = null; }
+  for (const k of ['fallbackT', 'retryT', 'listT', 'openT', 'readT', 'flushT', 'watchT']) {
+    clearTimeout(CHAT_LIVE[k]); clearInterval(CHAT_LIVE[k]); CHAT_LIVE[k] = null;
+  }
+}
+
+function chatFallbackPoll(on) {
+  clearInterval(CHAT_LIVE.fallbackT); CHAT_LIVE.fallbackT = null;
+  if (on && !document.hidden) CHAT_LIVE.fallbackT = setInterval(() => {
+    if (document.hidden || !chatPageAlive()) { chatLiveStop(); return; }
+    chatCatchUp();
+  }, 30000);
+}
+
+// Einmal pro App-Start: Sichtbarkeit, Netz und Verlassen der Seite beobachten
+function chatLiveHook() {
+  if (CHAT_LIVE.hooked) return;
+  CHAT_LIVE.hooked = true;
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) { chatLiveStop(); return; }
+    if (!chatPageAlive()) return;
+    chatLiveStart();
+    chatCatchUp();
+  });
+  window.addEventListener('online', () => { if (chatPageAlive()) { chatLiveStart(); chatCatchUp(); } });
+  const leaveCheck = () => setTimeout(() => { if (!chatPageAlive()) chatLiveStop(); }, 0);
+  window.addEventListener('popstate', leaveCheck);
+  document.addEventListener('click', (e) => { if (e.target.closest && e.target.closest('.back-btn')) leaveCheck(); }, true);
+  window.addEventListener('pagehide', chatLiveStop);
+}
+
+function chatOnLiveEvent(d) {
+  if (d.type === 'ping') return;
+  if (d.type === 'resync') { chatCatchUp(); return; }
+  if (d.type === 'msg' || d.type === 'upd') {
+    if (d.c === chatCurrentConversationId) chatScheduleOpenRefresh(d.type === 'msg' ? 'new' : 'all');
+    else CHAT_LIVE.cache.delete(d.c);   // beim nächsten Öffnen frisch holen
+  }
+  chatScheduleListRefresh();
+}
+
+function chatCatchUp() {
+  chatScheduleListRefresh();
+  if (chatCurrentConversationId !== null) chatScheduleOpenRefresh('all');
+  chatOutboxFlush();
+}
+
+function chatScheduleListRefresh() {
+  clearTimeout(CHAT_LIVE.listT);
+  CHAT_LIVE.listT = setTimeout(async () => {
+    CHAT_LIVE.listT = null;
+    const fresh = await API.chatConversations().catch(() => null);
+    if (!fresh || !chatPageAlive()) return;
+    if (JSON.stringify(fresh) === JSON.stringify(chatConversations)) return;
+    chatConversations = fresh;
+    chatListCacheSave();
+    if (chatCurrentConversationId === null && !chatInfoViewActive) renderChatList();
+  }, 400);
+}
+
+// 'new' = nur Nachrichten nach der letzten bekannten holen (kleine Antwort),
+// 'all' = die letzten 100 neu (Bearbeiten, Löschen, Reaktionen, Umfragen)
+function chatScheduleOpenRefresh(mode) {
+  if (CHAT_LIVE.openMode !== 'all') CHAT_LIVE.openMode = mode;
+  clearTimeout(CHAT_LIVE.openT);
+  CHAT_LIVE.openT = setTimeout(async () => {
+    const m = CHAT_LIVE.openMode; CHAT_LIVE.openMode = null; CHAT_LIVE.openT = null;
+    const convId = chatCurrentConversationId;
+    if (convId === null) return;
+    const lastId = CHAT_LIVE.syncConv === convId ? CHAT_LIVE.syncId : 0;
+    const fresh = await API.chatMessages(convId, null, m === 'new' && lastId ? lastId : null).catch(() => null);
+    if (convId !== chatCurrentConversationId) return;
+    if (!fresh) {   // Netz weg: nicht vergessen, gleich nochmal alles abgleichen
+      CHAT_LIVE.openMode = 'all';
+      if (!CHAT_LIVE.openT && !document.hidden && chatPageAlive()) CHAT_LIVE.openT = setTimeout(() => chatScheduleOpenRefresh('all'), 5000);
+      return;
+    }
+    chatSetSynced(convId, fresh);
+    const before = JSON.stringify(chatMessages);
+    if (m === 'new' && lastId) {
+      for (const msg of fresh) chatUpsertMessage(msg, false);
+    } else {
+      chatMessages = chatMergeOutbox(convId, fresh);
+    }
+    if (JSON.stringify(chatMessages) === before) return;
+    chatCacheStore(convId);
+    renderChatMessages(false);
+    chatMarkReadSoon(convId);
+  }, 150);
+}
+
+// Bis zu welcher Nachricht der Server-Stand lückenlos da ist. Bewusst nicht die höchste id in
+// chatMessages: eine gerade selbst gesendete ist neuer als eine fremde, die noch fehlt.
+function chatSetSynced(convId, serverMsgs) {
+  const base = CHAT_LIVE.syncConv === convId ? CHAT_LIVE.syncId : 0;
+  CHAT_LIVE.syncConv = convId;
+  CHAT_LIVE.syncId = serverMsgs.reduce((mx, x) => (x.id > mx ? x.id : mx), base);
+}
+
+function chatMarkReadSoon(convId) {
+  clearTimeout(CHAT_LIVE.readT);
+  CHAT_LIVE.readT = setTimeout(() => {
+    if (document.hidden || convId !== chatCurrentConversationId) return;
+    API.markChatRead(convId).catch(() => {});
+  }, 600);
+}
+
+// Eine Nachricht einsortieren: gleiche id oder gleiche Geräte-Kennung ersetzt die vorhandene
+// (sonst stünde eine Nachricht doppelt da, wenn Live-Meldung und Sendeantwort fast gleichzeitig kommen)
+function chatUpsertMessage(msg, render = true) {
+  let idx = chatMessages.findIndex(m => m.id === msg.id);
+  if (idx === -1 && msg.client_id) idx = chatMessages.findIndex(m => m.client_id === msg.client_id);
+  if (idx !== -1) chatMessages[idx] = msg;
+  else {
+    // nach id einsortieren, noch wartende eigene (id < 0) bleiben unten
+    const next = chatMessages.findIndex(m => m.id < 0 || m.id > msg.id);
+    if (next === -1) chatMessages.push(msg); else chatMessages.splice(next, 0, msg);
+  }
+  if (msg.conversation_id === chatCurrentConversationId) chatCacheStore(msg.conversation_id);
+  if (render) renderChatMessages(false);
+}
+
+// --- Speicher: zuletzt gesehene Chats sofort zeigen, dann still auffrischen ---
+function chatStoreKey(kind) { return `sofia-chat-${kind}-${currentUser ? currentUser.id : 0}`; }
+
+function chatCacheStore(convId) {
+  if (convId === null || convId !== chatCurrentConversationId) return;
+  const real = chatMessages.filter(m => m.id > 0);
+  CHAT_LIVE.cache.delete(convId);
+  CHAT_LIVE.cache.set(convId, real.slice(-100));
+  while (CHAT_LIVE.cache.size > 15) CHAT_LIVE.cache.delete(CHAT_LIVE.cache.keys().next().value);
+}
+
+function chatListCacheSave() {
+  try { localStorage.setItem(chatStoreKey('list'), JSON.stringify(chatConversations.slice(0, 60))); } catch {}
+}
+function chatListCacheRead() {
+  try { const v = JSON.parse(localStorage.getItem(chatStoreKey('list')) || '[]'); return Array.isArray(v) ? v : []; } catch { return []; }
+}
+
+// --- Warteschlange: Texte ohne Internet bleiben stehen und gehen raus, sobald Netz da ist ---
+// Jede Nachricht hat eine Geräte-Kennung (client_id); der Server nimmt dieselbe nur einmal an,
+// darum kann die App nach einem Abbruch gefahrlos nochmal senden.
+function chatOutboxRead() {
+  try { const v = JSON.parse(localStorage.getItem(chatStoreKey('outbox')) || '[]'); return Array.isArray(v) ? v : []; } catch { return []; }
+}
+function chatOutboxWrite(list) {
+  try { localStorage.setItem(chatStoreKey('outbox'), JSON.stringify(list)); } catch {}
+}
+function chatOutboxRemove(clientId) {
+  chatOutboxWrite(chatOutboxRead().filter(o => o.client_id !== clientId));
+}
+function chatNewClientId() {
+  if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+  return Date.now().toString(36) + Math.random().toString(36).slice(2, 12);
+}
+function chatOutboxToMsg(o) {
+  return {
+    id: o.temp_id, client_id: o.client_id, conversation_id: o.conversation_id,
+    sender_id: currentUser ? currentUser.id : null,
+    sender_name: currentUser ? (currentUser.display_name || currentUser.name || 'Ich') : 'Ich',
+    sender_avatar: currentUser ? currentUser.avatar_url : null,
+    msg_type: 'text', text: o.text, created_at: o.created_at, reply_to: o.reply_to || null,
+    reactions: [], _pending: true, _queued: !!o.queued,
+  };
+}
+// Serverliste + eigene noch wartende Nachrichten (angekommene fliegen aus der Warteschlange)
+function chatMergeOutbox(convId, serverMsgs) {
+  const landed = new Set(serverMsgs.map(m => m.client_id).filter(Boolean));
+  let box = chatOutboxRead();
+  if (box.some(o => landed.has(o.client_id))) {
+    box = box.filter(o => !landed.has(o.client_id));
+    chatOutboxWrite(box);
+  }
+  return [...serverMsgs, ...box.filter(o => o.conversation_id === convId).map(chatOutboxToMsg)];
+}
+
+const CHAT_NET_ERR = (e) => !e || !e.status || [408, 425, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524, 530].includes(e.status);
+
+async function chatOutboxSendOne(o) {
+  try {
+    const msg = await API.sendChatMessage(o.conversation_id, {
+      msg_type: 'text', text: o.text, reply_to_id: o.reply_to ? o.reply_to.id : null, client_id: o.client_id,
+    });
+    chatOutboxRemove(o.client_id);
+    if (o.conversation_id === chatCurrentConversationId) {
+      chatMessages = chatMessages.filter(m => !(m.id < 0 && m.client_id === o.client_id));
+      chatUpsertMessage(msg);
+    }
+    const conv = chatConversations.find(c => c.id === o.conversation_id);
+    if (conv) { conv.last_message = o.text; conv.last_message_at = msg.created_at; }
+    CHAT_LIVE.flushDelay = 5000;
+    return 'ok';
+  } catch (e) {
+    if (e && e.status === 401) return 'net';   // Anmeldung abgelaufen: warten, nicht wegwerfen
+    if (CHAT_NET_ERR(e)) {
+      if (!o.queued) {
+        o.queued = true;
+        chatOutboxWrite(chatOutboxRead().map(x => (x.client_id === o.client_id ? { ...x, queued: true } : x)));
+        const m = chatMessages.find(x => x.client_id === o.client_id && x.id < 0);
+        if (m) { m._queued = true; renderChatMessages(false); }
+        if (!CHAT_LIVE.toldOffline) { CHAT_LIVE.toldOffline = true; showToast('Kein Internet – wird gesendet, sobald du wieder online bist'); }
+      }
+      return 'net';
+    }
+    // vom Server abgelehnt (z. B. nicht mehr im Chat): nicht endlos versuchen, Text zurückgeben
+    chatOutboxRemove(o.client_id);
+    if (o.conversation_id === chatCurrentConversationId) {
+      chatMessages = chatMessages.filter(m => m.client_id !== o.client_id);
+      renderChatMessages(false);
+      const input = document.getElementById('chat-input');
+      if (input && !input.value.trim()) { input.value = o.text; chatAutoGrow(input); }
+    }
+    showToast((e && e.detail) || 'Nachricht konnte nicht gesendet werden');
+    return 'drop';
+  }
+}
+
+async function chatOutboxFlush() {
+  clearTimeout(CHAT_LIVE.flushT); CHAT_LIVE.flushT = null;
+  if (CHAT_LIVE.flushing || document.hidden) return;
+  const run = async () => {
+    CHAT_LIVE.flushing = true;
+    try {
+      // jedes Mal neu lesen: während des Sendens kann schon die nächste dazugekommen sein
+      let o;
+      while ((o = chatOutboxRead().sort((a, b) => (a.created_at < b.created_at ? -1 : 1))[0])) {
+        const r = await chatOutboxSendOne(o);
+        if (r === 'net') {
+          // später nochmal – nur solange die App offen ist und etwas wartet
+          CHAT_LIVE.flushT = setTimeout(chatOutboxFlush, CHAT_LIVE.flushDelay);
+          CHAT_LIVE.flushDelay = Math.min(CHAT_LIVE.flushDelay * 2, 60000);
+          return;
+        }
+      }
+      CHAT_LIVE.toldOffline = false;
+    } finally { CHAT_LIVE.flushing = false; }
+  };
+  return navigator.locks ? navigator.locks.request('sofia-chat-outbox', run) : run();
+}
+
+// Alte Namen bleiben, damit die Aufrufer gleich bleiben
+function startChatListPolling() { chatLiveStart(); }
 
 // --- Conversation list ---
 
@@ -961,11 +1258,17 @@ async function openChatConversation(id, fromDeepLink = false, isPopState = false
     if (replyBar) replyBar.style.display = 'none';
     closeChatMentionPopup();
 
-    // 3. Immediately clear previous messages to prevent previous chat from flashing
-    chatMessages = [];
+    // 3. Immediately clear previous messages to prevent previous chat from flashing.
+    // Schon mal offen gewesen: gespeicherten Stand sofort zeigen statt „wird geladen“.
+    const cachedMsgs = CHAT_LIVE.cache.get(id);
+    chatMessages = cachedMsgs ? chatMergeOutbox(id, cachedMsgs.slice()) : [];
     chatUserHasScrolledUp = false;
     const scrollEl = document.getElementById('chat-messages-scroll');
-    if (scrollEl) {
+    if (scrollEl && cachedMsgs) {
+      scrollEl.dataset.scrolledOnce = '';
+      initChatScrollListener();
+      renderChatMessages(true, false);
+    } else if (scrollEl) {
       scrollEl.dataset.scrolledOnce = '';
       scrollEl.innerHTML = `
         <div id="chat-loading-spinner" style="display:flex;align-items:center;justify-content:center;height:100%;opacity:0.5;gap:8px;font-size:0.9rem;">
@@ -973,16 +1276,28 @@ async function openChatConversation(id, fromDeepLink = false, isPopState = false
           <span>Chat wird geladen…</span>
         </div>`;
     }
-    initChatScrollListener();
+    if (!cachedMsgs) initChatScrollListener();
 
     // 4. Fetch messages with active conversation guard
     const fetchConvId = id;
-    const msgs = await API.chatMessages(id).catch(() => []);
+    const msgs = await API.chatMessages(id).catch(() => null);
     if (chatCurrentConversationId !== fetchConvId) return;
 
-    chatMessages = msgs;
-    renderChatMessages(true, true);
-    scrollChatToBottom(false);
+    if (msgs) {
+      chatSetSynced(id, msgs);
+      const merged = chatMergeOutbox(id, msgs);
+      const changed = JSON.stringify(merged) !== JSON.stringify(chatMessages);
+      chatMessages = merged;
+      chatCacheStore(id);
+      if (!cachedMsgs) { renderChatMessages(true, true); scrollChatToBottom(false); }
+      else if (changed) renderChatMessages(false);
+    } else if (!cachedMsgs) {
+      chatMessages = chatMergeOutbox(id, []);
+      renderChatMessages(true, false);
+      showToast('Keine Verbindung – Chat wird geladen, sobald du online bist');
+    }
+    if (!msgs) chatScheduleOpenRefresh('all');
+    chatOutboxFlush();
     await API.markChatRead(id).catch(() => {});
     const localConv = chatConversations.find(c => c.id === id);
     if (localConv) localConv.unread_count = 0;
@@ -1297,7 +1612,9 @@ function renderChatReactionPills(m) {
 function renderChatMessageTime(m) {
   const timeStr = chatMsgTime(m.created_at);
   const editedStr = m.is_edited ? ' <span style="font-size:0.6rem;opacity:0.8;">(bearbeitet)</span>' : '';
-  const pendingStr = m._pending ? ' <i data-lucide="clock" style="width:10px;height:10px;display:inline-block;vertical-align:middle;opacity:0.7;"></i>' : '';
+  const pendingStr = m._queued
+    ? ' <span style="font-size:0.6rem;opacity:0.85;white-space:nowrap;"><i data-lucide="cloud-off" style="width:10px;height:10px;display:inline-block;vertical-align:middle;"></i> wartet auf Internet</span>'
+    : m._pending ? ' <i data-lucide="clock" style="width:10px;height:10px;display:inline-block;vertical-align:middle;opacity:0.7;"></i>' : '';
   return `${timeStr}${editedStr}${pendingStr}`;
 }
 
@@ -1382,22 +1699,7 @@ async function castChatVote(messageId, optionId) {
   }
 }
 
-function startChatMsgPolling() {
-  if (chatMsgPollInterval) clearInterval(chatMsgPollInterval);
-  chatMsgPollInterval = setInterval(async () => {
-    if (!chatCurrentConversationId || !document.getElementById('chat-messages-scroll')) {
-      clearInterval(chatMsgPollInterval); chatMsgPollInterval = null; return;
-    }
-    if (document.hidden) return;
-    const fresh = await API.chatMessages(chatCurrentConversationId).catch(() => null);
-    if (!fresh || !chatCurrentConversationId) return;
-    if (JSON.stringify(fresh) !== JSON.stringify(chatMessages)) {
-      chatMessages = fresh;
-      renderChatMessages();
-      API.markChatRead(chatCurrentConversationId).catch(() => {});
-    }
-  }, 3000);
-}
+function startChatMsgPolling() { chatLiveStart(); }
 
 let chatMentionState = {
   active: false,
@@ -1657,55 +1959,28 @@ async function sendChatMessage() {
   const replyToSnapshot = chatReplyTo ? { ...chatReplyTo } : null;
   cancelChatReply();
 
-  const tempId = -Date.now();
-  const optimisticMsg = {
-    id: tempId,
-    conversation_id: chatCurrentConversationId,
-    sender_id: currentUser ? currentUser.id : null,
-    sender_name: currentUser ? (currentUser.display_name || currentUser.name || 'Ich') : 'Ich',
-    sender_avatar: currentUser ? currentUser.avatar_url : null,
-    msg_type: 'text',
-    text: text,
-    created_at: new Date().toISOString(),
-    reply_to: replyToSnapshot,
-    reactions: [],
-    _pending: true
+  // Erst in die Warteschlange (übersteht Neuladen und Funkloch), dann senden
+  const entry = {
+    client_id: chatNewClientId(), temp_id: -Date.now(), conversation_id: chatCurrentConversationId,
+    text, reply_to: replyToSnapshot, created_at: new Date().toISOString(), queued: false,
   };
+  chatOutboxWrite([...chatOutboxRead(), entry]);
 
-  chatMessages.push(optimisticMsg);
+  chatMessages.push(chatOutboxToMsg(entry));
   renderChatMessages(true);
   scrollChatToBottom(true);
 
   const conv = chatConversations.find(c => c.id === chatCurrentConversationId);
   if (conv) {
     conv.last_message = text;
-    conv.last_message_at = optimisticMsg.created_at;
+    conv.last_message_at = entry.created_at;
   }
 
-  try {
-    const msg = await API.sendChatMessage(chatCurrentConversationId, {
-      msg_type: 'text',
-      text,
-      reply_to_id: replyToSnapshot ? replyToSnapshot.id : null
-    });
-    const idx = chatMessages.findIndex(m => m.id === tempId);
-    if (idx !== -1) {
-      chatMessages[idx] = msg;
-    } else {
-      chatMessages.push(msg);
-    }
-    renderChatMessages(false);
-    if (conv) {
-      conv.last_message = text;
-      conv.last_message_at = msg.created_at;
-    }
-  } catch (err) {
-    const idx = chatMessages.findIndex(m => m.id === tempId);
-    if (idx !== -1) chatMessages.splice(idx, 1);
-    renderChatMessages(false);
-    input.value = text;
-    chatAutoGrow(input);
-    showToast('Nachricht konnte nicht gesendet werden');
+  // Wartet schon etwas, der Reihe nach senden; sonst direkt
+  if (chatOutboxRead().length > 1 || CHAT_LIVE.flushing) chatOutboxFlush();
+  else if (await chatOutboxSendOne(entry) === 'net') {
+    clearTimeout(CHAT_LIVE.flushT);
+    CHAT_LIVE.flushT = setTimeout(chatOutboxFlush, CHAT_LIVE.flushDelay);
   }
 }
 
@@ -1767,7 +2042,7 @@ function closeChatActionMenu() {
 function openMessageActionMenu(messageId) {
   closeChatActionMenu();
   const msg = chatMessages.find(m => m.id === messageId);
-  if (!msg || msg.is_deleted) return;
+  if (!msg || msg.is_deleted || msg.id < 0) return;   // noch nicht gesendet: nichts zu bearbeiten
 
   const isMine = currentUser && msg.sender_id === currentUser.id;
   const conv = chatConversations.find(c => c.id === chatCurrentConversationId);
@@ -1940,7 +2215,7 @@ async function sendChatGif(url) {
     const msg = await API.sendChatMessage(chatCurrentConversationId, {
       msg_type: 'image', external_url: url, reply_to_id: chatReplyTo?.id || null,
     });
-    chatMessages.push(msg);
+    chatUpsertMessage(msg, false);
     renderChatMessages(true);
     scrollChatToBottom(false);
     cancelChatReply();
@@ -1996,7 +2271,7 @@ async function uploadAndSendChatFile(file, overrideType) {
       file_name: uploaded.file_name, file_size: uploaded.file_size, mime_type: uploaded.mime_type,
       reply_to_id: chatReplyTo?.id || null,
     });
-    chatMessages.push(msg);
+    chatUpsertMessage(msg, false);
     renderChatMessages(true);
     scrollChatToBottom(false);
     cancelChatReply();
@@ -2176,7 +2451,7 @@ async function submitNewPoll() {
   scrollChatToBottom(true);
   try {
     const msg = await API.sendChatMessage(chatCurrentConversationId, { msg_type: 'poll', text: question, poll_options: options, poll_multi: pollMulti });
-    chatMessages.push(msg);
+    chatUpsertMessage(msg, false);
     renderChatMessages(true);
     scrollChatToBottom(false);
     cancelChatReply();

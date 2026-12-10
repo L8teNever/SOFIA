@@ -102,5 +102,18 @@ self.addEventListener('push', e => {
 
 self.addEventListener('notificationclick', e => {
   e.notification.close();
-  e.waitUntil(clients.openWindow(e.notification.data?.url || '/'));
+  const url = new URL(e.notification.data?.url || '/', self.location.origin).href;
+  // Ist die App schon offen, dorthin wechseln statt ein zweites Fenster aufzumachen
+  e.waitUntil((async () => {
+    const list = await clients.matchAll({ type: 'window', includeUncontrolled: true });
+    const win = list.find(c => new URL(c.url).origin === self.location.origin);
+    if (win) {
+      try {
+        const focused = await win.focus();
+        if ((focused || win).url !== url && 'navigate' in (focused || win)) await (focused || win).navigate(url);
+        return;
+      } catch (err) { /* dann eben neu öffnen */ }
+    }
+    return clients.openWindow(url);
+  })());
 });
