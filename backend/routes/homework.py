@@ -15,6 +15,7 @@ from backend.config import settings
 from backend.services.virus_scanner import scan_file
 from backend.services.compression import compress_lossless
 from backend.services.audit_service import log_audit
+from backend.routes.subjects import check_subject_in_class
 from typing import List, Optional
 import os, uuid, aiofiles, logging
 
@@ -92,6 +93,9 @@ async def upload_homework_file(
 
 @router.post("/", response_model=HomeworkOut)
 async def create_homework(request: Request, data: HomeworkCreate, db: AsyncSession = Depends(get_db), current_user: User = Depends(get_current_user)):
+    if not current_user.class_id:
+        raise HTTPException(400, "Keine Klasse")
+    await check_subject_in_class(db, data.subject_id, current_user)
     atts = [a.model_dump() if hasattr(a, "model_dump") else dict(a) for a in (data.attachments or [])]
     file_url = data.file_url or (atts[0]["url"] if atts else None)
     file_type = data.file_type or (atts[0]["type"] if atts else None)
@@ -148,6 +152,7 @@ async def update_homework(request: Request, hw_id: int, data: HomeworkUpdate, db
     # Class-wide resource: any classmate can edit, not just the creator or an admin.
 
     if data.subject_id is not None:
+        await check_subject_in_class(db, data.subject_id, current_user)
         hw.subject_id = data.subject_id
     if data.description is not None:
         hw.description = data.description

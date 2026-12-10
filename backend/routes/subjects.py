@@ -10,6 +10,15 @@ from typing import List
 
 router = APIRouter(prefix="/api/v1/subjects", tags=["subjects"])
 
+
+async def check_subject_in_class(db: AsyncSession, subject_id, user: User) -> None:
+    """Hausaufgaben/Termine duerfen nur Faecher der eigenen Klasse (oder allgemeine) nutzen."""
+    if subject_id is None:
+        return
+    subject = (await db.execute(select(Subject).where(Subject.id == subject_id))).scalar_one_or_none()
+    if not subject or (subject.class_id is not None and subject.class_id != user.class_id):
+        raise HTTPException(400, "Dieses Fach gibt es in deiner Klasse nicht")
+
 @router.get("/", response_model=List[SubjectOut])
 async def list_subjects(db: AsyncSession = Depends(get_db), current_user: User = Depends(get_current_user)):
     if current_user.role == "super_admin":

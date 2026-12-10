@@ -11,6 +11,7 @@ from backend.models.user import User
 from backend.schemas import CalendarEventOut, CalendarEventCreate, HolidayImportRequest
 from backend.services.holidays import GERMAN_STATES, fetch_holidays
 from backend.services.audit_service import log_audit
+from backend.routes.subjects import check_subject_in_class
 from backend.services.virus_scanner import scan_file
 from backend.services.compression import compress_lossless
 from typing import List, Optional
@@ -233,6 +234,8 @@ async def list_events(month: Optional[str] = None, db: AsyncSession = Depends(ge
 @router.post("/", response_model=CalendarEventOut)
 async def create_event(request: Request, data: CalendarEventCreate, db: AsyncSession = Depends(get_db), current_user: User = Depends(get_current_user)):
     event_type, category_id = await _resolve_type(db, data, current_user)
+    if event_type != "custom":
+        await check_subject_in_class(db, data.subject_id, current_user)
     class_id = current_user.class_id
     if not class_id:
         first = (await db.execute(select(ClassGroup.id).order_by(ClassGroup.id))).scalars().first()
@@ -404,6 +407,8 @@ async def update_event(request: Request, event_id: int, data: CalendarEventCreat
         event.class_id = current_user.class_id  # wird ein normaler Klassentermin
     event.event_type = new_type
     event.category_id = new_cat
+    if new_type != "custom" and data.subject_id != event.subject_id:
+        await check_subject_in_class(db, data.subject_id, current_user)
     event.subject_id = data.subject_id if new_type != "custom" else None
     if data.attachments is not None:
         previous = list(event.attachments or [])
