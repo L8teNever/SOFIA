@@ -100,7 +100,11 @@
   <style>
   /* Hausaufgaben-Formular (gleicher Aufbau wie das Termin-Formular) */
   .hwf-label { font-size: 0.72rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #6750a4; margin: 18px 4px 8px; }
-  .hwf-sub-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .hwf-sub-chips { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; padding-bottom: 2px; }
+  .hwf-sub-chips::-webkit-scrollbar { display: none; }
+  .hwf-sub-chip { flex-shrink: 0; white-space: nowrap; }
+  .hwf-sub-hint { font-size: 0.74rem; color: #6b6773; margin: 10px 4px 6px; }
+  .hwf-due .hw-due-seg { white-space: nowrap; }
   .hwf-sub-chip {
     display: inline-flex; align-items: center; gap: 7px; font: inherit; font-size: 0.84rem; font-weight: 600;
     padding: 8px 13px; border-radius: 999px; cursor: pointer; color: #49454f;
@@ -1086,14 +1090,19 @@ function openHwSheet(editId) {
   hwDueMode = editing ? 'custom' : 'next';
   hwCustomDate = editing ? editing.due_date.slice(0, 10) : null;
   hwPendingFiles = editing ? [...(editing.attachments || [])] : [];
-  const subChips = hwSubjects.map(sub =>
-    '<button type="button" class="hwf-sub-chip' + (sub.id === defaultSubId ? ' on' : '') + '" data-id="' + sub.id + '" onclick="hwPickSubject(' + sub.id + ')">'
-    + '<span class="hwf-sub-dot" style="background:' + escapeHtml(sub.color || '#6750a4') + ';"></span>' + escapeHtml(sub.name) + '</button>').join('');
+  // nur wenige Vorschlaege (Faecher von heute), der Rest ueber das Dropdown
+  const suggest = [defaultSubId, ...hwTodaySubjectIds()].filter((id, i, a) => id != null && a.indexOf(id) === i).slice(0, 5);
+  const subChips = suggest.length > 1 ? suggest.map(id => {
+    const sub = hwSubjects.find(x => x.id === id);
+    if (!sub) return '';
+    return '<button type="button" class="hwf-sub-chip' + (id === defaultSubId ? ' on' : '') + '" data-id="' + id + '" onclick="hwPickSubject(' + id + ')">'
+      + '<span class="hwf-sub-dot" style="background:' + escapeHtml(sub.color || '#6750a4') + ';"></span>' + escapeHtml(sub.short_name && sub.name.length > 16 ? sub.short_name : sub.name) + '</button>';
+  }).join('') : '';
   openSheet('<div class="sheet-title" style="margin-bottom:6px;">' + (editing ? 'Hausaufgabe bearbeiten' : 'Neue Hausaufgabe') + '</div>'
     // Fach: Chips statt Dropdown; das versteckte Select bleibt die Quelle fuer Faelligkeit und Moodle
-    + '<select id="hw-subject" style="display:none;" onchange="renderHwDueSection()">' + hwSubjects.map(s=>'<option value="'+s.id+'"'+(s.id===defaultSubId?' selected':'')+'>'+escapeHtml(s.name)+'</option>').join('') + '</select>'
     + '<div class="hwf-label">Fach</div>'
-    + '<div class="hwf-sub-chips" id="hwf-sub-chips">' + subChips + '</div>'
+    + '<select class="m3-select" id="hw-subject" onchange="hwSubjectChanged()">' + hwSubjects.map(s=>'<option value="'+s.id+'"'+(s.id===defaultSubId?' selected':'')+'>'+escapeHtml(s.name)+'</option>').join('') + '</select>'
+    + (subChips ? '<div class="hwf-sub-hint">Heute im Stundenplan</div><div class="hwf-sub-chips" id="hwf-sub-chips">' + subChips + '</div>' : '')
     + '<div class="hwf-label">Aufgabe</div>'
     + '<div class="hwf-card hwf-card-pad">'
     +   '<textarea class="hwf-desc" id="hw-desc" data-markdown placeholder="Was ist zu tun? z. B. S. 42 Nr. 3a–c" rows="3">' + (editing ? escapeHtml(editing.description) : '') + '</textarea>'
@@ -1135,8 +1144,32 @@ function hwPickSubject(id) {
   const sel = document.getElementById('hw-subject');
   if (!sel) return;
   sel.value = String(id);
-  document.querySelectorAll('#hwf-sub-chips .hwf-sub-chip').forEach(b => b.classList.toggle('on', b.dataset.id === String(id)));
+  // Beschriftung des Dropdowns nachziehen (setzt sich bei sel.value nicht selbst)
+  const lbl = sel.closest('.m3-dropdown')?.querySelector('.m3-dropdown-lbl');
+  if (lbl && sel.selectedIndex >= 0) lbl.textContent = sel.options[sel.selectedIndex].text;
+  hwSubjectChanged();
+}
+function hwSubjectChanged() {
+  const sel = document.getElementById('hw-subject');
+  const id = sel ? sel.value : '';
+  document.querySelectorAll('#hwf-sub-chips .hwf-sub-chip').forEach(b => b.classList.toggle('on', b.dataset.id === id));
   renderHwDueSection();
+}
+// Faecher, die heute im Stundenplan stehen (in Reihenfolge der Stunden)
+function hwTodaySubjectIds() {
+  if (!hwTimetable || !hwTimetable.configured || hwTimetable.error) return [];
+  const now = new Date();
+  const todayStr = now.getFullYear() + String(now.getMonth() + 1).padStart(2, '0') + String(now.getDate()).padStart(2, '0');
+  const lessons = hwCombineSubstitutions(hwTimetable.this_week?.lessons || [])
+    .filter(l => l.date === todayStr && !l.cancelled)
+    .sort((a, b) => a.startTime - b.startTime);
+  const ids = [];
+  lessons.forEach(l => {
+    const name = (l.subject_short || l.subject || '').toLowerCase();
+    const m = hwSubjects.find(s => (s.short_name || '').toLowerCase() === name || (s.name || '').toLowerCase() === name);
+    if (m && !ids.includes(m.id)) ids.push(m.id);
+  });
+  return ids;
 }
 
 // "Anhang hinzufügen" -> Auswahl: Foto/Datei, Moodle oder Link
@@ -1390,9 +1423,9 @@ function renderHwDueSection() {
   const next2Iso = dates[1] ? yyyymmddToIso(dates[1]) : null;
 
   let html = `<div class="hw-due-segments">
-    <button type="button" class="hw-due-seg ${hwDueMode==='next'?'active':''}" ${!nextIso?'disabled':''} onclick="setHwDueMode('next')">Nächste Stunde</button>
+    <button type="button" class="hw-due-seg ${hwDueMode==='next'?'active':''}" ${!nextIso?'disabled':''} onclick="setHwDueMode('next')">Nächste Std.</button>
     <button type="button" class="hw-due-seg ${hwDueMode==='next2'?'active':''}" ${!next2Iso?'disabled':''} onclick="setHwDueMode('next2')">Übernächste</button>
-    <button type="button" class="hw-due-seg ${hwDueMode==='custom'?'active':''}" onclick="setHwDueMode('custom')">Datum wählen</button>
+    <button type="button" class="hw-due-seg ${hwDueMode==='custom'?'active':''}" onclick="setHwDueMode('custom')">Datum</button>
   </div>`;
 
   if (hwDueMode === 'next' || hwDueMode === 'next2') {
