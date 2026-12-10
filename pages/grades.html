@@ -207,8 +207,14 @@ function openGradeSheet(editGrade) {
     <div class="sheet-title" style="margin-bottom:14px;">${editGrade ? 'Note bearbeiten' : 'Note eintragen'}</div>
 
     <div class="gf-grade-card">
-      <input class="gf-grade-input" id="g-value" type="text" inputmode="tel" enterkeyhint="done" autocomplete="off" autocapitalize="off" spellcheck="false"
-        placeholder="Note" value="${v0}" oninput="previewGradeInput(this.value)">
+      <!-- Kein <input>: Chrome auf Android hängt an jedes Eingabefeld seine Autofill-Leiste
+           (Schlüssel, Karte, Ort) über die Tastatur. Ein editierbares Feld bekommt sie nicht,
+           öffnet über inputmode aber trotzdem die Zahlentastatur. Wert steht in #g-value. -->
+      <div class="gf-grade-input" id="g-value-edit" contenteditable="true" role="textbox" aria-label="Note"
+        inputmode="tel" enterkeyhint="done" autocapitalize="off" autocorrect="off" spellcheck="false" data-placeholder="Note"
+        oninput="onGradeValueEdit(this)" onkeydown="if(event.key==='Enter'){event.preventDefault();this.blur();}"
+        onpaste="event.preventDefault();document.execCommand('insertText',false,(event.clipboardData||window.clipboardData).getData('text').trim().slice(0,6));">${v0}</div>
+      <input type="hidden" id="g-value" value="${v0}">
       <div class="gf-grade-side">
         <div id="g-value-preview" class="gf-grade-preview">${editGrade ? '= ' + v0 : ''}</div>
         <div class="gf-grade-help">z. B. 2 · 3- · 2+ · 2-3 · 2,5</div>
@@ -241,7 +247,31 @@ function openGradeSheet(editGrade) {
     ${sheetActions({ saveAction: 'saveGrade()' })}
   `);
   renderGradeCustomTypes();
-  if (!editGrade && window.matchMedia('(pointer: fine)').matches) document.getElementById('g-value')?.focus();
+  // Neue Note: gleich ins Notenfeld, Tastatur geht direkt auf. Muss im selben Schritt wie
+  // der Tipp aufs Plus passieren, sonst öffnet iOS die Tastatur nicht.
+  if (!editGrade) focusGradeValue();
+}
+
+function focusGradeValue() {
+  const el = document.getElementById('g-value-edit');
+  if (!el) return;
+  el.focus({ preventScroll: true });
+  const r = document.createRange();
+  r.selectNodeContents(el);
+  r.collapse(false);
+  const sel = window.getSelection();
+  sel.removeAllRanges();
+  sel.addRange(r);
+}
+
+function onGradeValueEdit(el) {
+  // nur das, was in eine Note gehört; Zeilenumbrüche/Formatierung raus
+  let t = el.textContent || '';
+  const clean = t.replace(/[^0-9+\-–—−,./ ]/g, '').slice(0, 6);
+  if (clean !== t) { el.textContent = clean; focusGradeValue(); }
+  if (!clean && el.innerHTML) el.innerHTML = '';   // damit der Platzhalter wieder erscheint
+  document.getElementById('g-value').value = clean;
+  previewGradeInput(clean);
 }
 
 // Eigene Notenarten des gewaehlten Fachs als zweite Reihe unter den festen Arten

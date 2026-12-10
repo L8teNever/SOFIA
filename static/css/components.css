@@ -1004,6 +1004,8 @@ html.dark #m3-picker-scrim { background: rgba(0,0,0,0.65); }
 }
 .gf-grade-input:focus { border-color: #6750a4; }
 .gf-grade-input::placeholder { color: #b5b0bd; font-size: 1.1rem; font-weight: 700; }
+div.gf-grade-input { min-height: 62px; display: flex; align-items: center; justify-content: center; white-space: nowrap; overflow: hidden; cursor: text; -webkit-user-select: text; user-select: text; line-height: 1.2; }
+div.gf-grade-input:empty::before { content: attr(data-placeholder); color: #b5b0bd; font-size: 1.1rem; font-weight: 700; pointer-events: none; }
 .gf-grade-side { min-width: 0; }
 .gf-grade-preview { font-size: 1.05rem; font-weight: 800; min-height: 1.3em; }
 .gf-grade-help { font-size: 0.76rem; color: #6b6773; margin-top: 2px; }
