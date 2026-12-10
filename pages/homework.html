@@ -98,6 +98,37 @@
   </div>
 
   <style>
+  /* Hausaufgaben-Formular (gleicher Aufbau wie das Termin-Formular) */
+  .hwf-label { font-size: 0.72rem; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: #6750a4; margin: 18px 4px 8px; }
+  .hwf-sub-chips { display: flex; flex-wrap: wrap; gap: 8px; }
+  .hwf-sub-chip {
+    display: inline-flex; align-items: center; gap: 7px; font: inherit; font-size: 0.84rem; font-weight: 600;
+    padding: 8px 13px; border-radius: 999px; cursor: pointer; color: #49454f;
+    background: #fff; border: 1px solid rgba(0,0,0,0.12); transition: background 0.12s, color 0.12s;
+  }
+  .hwf-sub-dot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; box-shadow: 0 0 0 1px rgba(0,0,0,0.08); }
+  .hwf-sub-chip.on { background: #6750a4; border-color: #6750a4; color: #fff; }
+  .hwf-sub-chip.on .hwf-sub-dot { box-shadow: 0 0 0 2px #fff; }
+  .hwf-card { background: #f7f2fa; border: 1px solid rgba(103,80,164,0.10); border-radius: 18px; }
+  .hwf-card-pad { padding: 12px 14px; }
+  .hwf-desc {
+    width: 100%; box-sizing: border-box; border: none; outline: none; background: transparent; resize: none;
+    font: inherit; font-size: 0.95rem; line-height: 1.45; color: #1c1b1f; padding: 0; min-height: 72px;
+  }
+  .hwf-desc::placeholder { color: #8b8794; }
+  .hwf-due .hw-due-segments { background: rgba(103,80,164,0.08); padding: 4px; border-radius: 14px; gap: 4px; }
+  .hwf-due .hw-due-seg { background: transparent; color: #49454f; border-radius: 11px; }
+  .hwf-due .hw-due-seg.active { background: #fff; color: #6750a4; box-shadow: 0 1px 3px rgba(0,0,0,0.12); }
+  .hwf-due .hw-due-computed { border-color: rgba(0,0,0,0.06); }
+  .hwf-due .hw-day-chip.selected { background: #6750a4; border-color: #6750a4; }
+  .hwf-due .m3-dt-trigger { background: #fff; margin-bottom: 0; }
+  .hwf-attach-row { display: flex; gap: 8px; }
+  .hwf-attach-tile {
+    flex: 1; display: flex; flex-direction: column; align-items: center; gap: 6px; background: #fff;
+    border: 1px solid rgba(0,0,0,0.08); border-radius: 14px; padding: 12px 6px; cursor: pointer;
+    font: inherit; font-size: 0.8rem; font-weight: 600; color: #1c1b1f;
+  }
+  .hwf-attach-tile svg, .hwf-attach-tile i { width: 22px; height: 22px; color: #6750a4; }
   .hw-due-segments { display: flex; gap: 6px; margin-bottom: 10px; }
   .hw-due-seg {
     flex: 1; padding: 10px 6px; border-radius: 14px; border: none; cursor: pointer;
@@ -1055,27 +1086,36 @@ function openHwSheet(editId) {
   hwDueMode = editing ? 'custom' : 'next';
   hwCustomDate = editing ? editing.due_date.slice(0, 10) : null;
   hwPendingFiles = editing ? [...(editing.attachments || [])] : [];
-  openSheet('<div class="sheet-title">' + (editing ? 'Hausaufgabe bearbeiten' : 'Neue Hausaufgabe') + '</div>'
-    + '<select class="m3-select" id="hw-subject" onchange="renderHwDueSection()">' + hwSubjects.map(s=>'<option value="'+s.id+'"'+(s.id===defaultSubId?' selected':'')+'>'+escapeHtml(s.name)+'</option>').join('') + '</select>'
-    + '<textarea class="m3-input" id="hw-desc" data-markdown placeholder="Beschreibung" rows="3" style="resize:none;height:auto;">' + (editing ? escapeHtml(editing.description) : '') + '</textarea>'
-    + '<div class="section-label" style="margin:16px 4px 6px 4px;">Fällig am</div>'
-    + '<div id="hw-due-section"></div>'
-    + '<div class="section-label" style="margin:16px 4px 6px 4px;">Anhänge (mehrere möglich)</div>'
-    + '<button type="button" class="m3-btn-tonal" onclick="toggleHwAttachChoice()" style="width:100%;display:flex;align-items:center;justify-content:center;gap:8px;border-radius:14px;padding:12px;">'
-    +   '<i data-lucide="paperclip" style="width:18px;height:18px;"></i> Anhang hinzufügen'
-    + '</button>'
-    + '<input type="file" id="hw-file-input" multiple accept="image/*,application/pdf,.doc,.docx,.txt" style="display:none;" onchange="hwFilesSelected(this)">'
-    + '<div id="hw-attach-choice" style="display:none;gap:8px;margin-top:8px;">'
-    +   hwChoiceTile('camera', 'Foto / Datei', "hwPickAttach('file')")
-    +   hwChoiceTile('graduation-cap', 'Moodle', "hwPickAttach('moodle')", 'hw-moodle-btn')
-    +   hwChoiceTile('link', 'Link', "hwPickAttach('link')")
+  const subChips = hwSubjects.map(sub =>
+    '<button type="button" class="hwf-sub-chip' + (sub.id === defaultSubId ? ' on' : '') + '" data-id="' + sub.id + '" onclick="hwPickSubject(' + sub.id + ')">'
+    + '<span class="hwf-sub-dot" style="background:' + escapeHtml(sub.color || '#6750a4') + ';"></span>' + escapeHtml(sub.name) + '</button>').join('');
+  openSheet('<div class="sheet-title" style="margin-bottom:6px;">' + (editing ? 'Hausaufgabe bearbeiten' : 'Neue Hausaufgabe') + '</div>'
+    // Fach: Chips statt Dropdown; das versteckte Select bleibt die Quelle fuer Faelligkeit und Moodle
+    + '<select id="hw-subject" style="display:none;" onchange="renderHwDueSection()">' + hwSubjects.map(s=>'<option value="'+s.id+'"'+(s.id===defaultSubId?' selected':'')+'>'+escapeHtml(s.name)+'</option>').join('') + '</select>'
+    + '<div class="hwf-label">Fach</div>'
+    + '<div class="hwf-sub-chips" id="hwf-sub-chips">' + subChips + '</div>'
+    + '<div class="hwf-label">Aufgabe</div>'
+    + '<div class="hwf-card hwf-card-pad">'
+    +   '<textarea class="hwf-desc" id="hw-desc" data-markdown placeholder="Was ist zu tun? z. B. S. 42 Nr. 3a–c" rows="3">' + (editing ? escapeHtml(editing.description) : '') + '</textarea>'
     + '</div>'
-    + '<div id="hw-link-box" style="display:none;margin-top:8px;gap:8px;">'
-    +   '<input class="m3-input" id="hw-link-url" type="url" inputmode="url" placeholder="https://…" style="flex:1;margin:0;" onkeydown="if(event.key===\'Enter\'){event.preventDefault();addHwLink();}">'
-    +   '<button type="button" class="m3-btn-tonal" onclick="addHwLink()" style="border-radius:14px;padding:0 16px;">Hinzufügen</button>'
+    + '<div class="hwf-label">Fällig am</div>'
+    + '<div class="hwf-card hwf-card-pad hwf-due"><div id="hw-due-section"></div></div>'
+    + '<div class="hwf-label">Anhänge</div>'
+    + '<div class="hwf-card hwf-card-pad">'
+    +   '<div class="hwf-attach-row">'
+    +     hwChoiceTile('camera', 'Foto / Datei', "hwPickAttach('file')")
+    +     hwChoiceTile('graduation-cap', 'Moodle', "hwPickAttach('moodle')", 'hw-moodle-btn')
+    +     hwChoiceTile('link', 'Link', "hwPickAttach('link')")
+    +   '</div>'
+    +   '<input type="file" id="hw-file-input" multiple accept="image/*,application/pdf,.doc,.docx,.txt" style="display:none;" onchange="hwFilesSelected(this)">'
+    +   '<div id="hw-attach-choice" style="display:none;"></div>'
+    +   '<div id="hw-link-box" style="display:none;margin-top:10px;gap:8px;">'
+    +     '<input class="m3-input" id="hw-link-url" type="url" inputmode="url" placeholder="https://…" style="flex:1;margin:0;background:#fff;" onkeydown="if(event.key===\'Enter\'){event.preventDefault();addHwLink();}">'
+    +     '<button type="button" class="m3-btn-tonal" onclick="addHwLink()" style="border-radius:14px;padding:0 16px;">Hinzufügen</button>'
+    +   '</div>'
+    +   '<div id="hw-file-preview"></div>'
     + '</div>'
-    + '<div id="hw-file-preview" style="margin-top:10px;"></div>'
-    + '<button class="m3-btn-full" onclick="saveHw()" style="margin-top:16px;border-radius:16px;">Speichern</button>');
+    + sheetActions({ saveAction: 'saveHw()' }));
   renderHwDueSection();
   renderHwFilePreview();
   hwLoadMoodle();
@@ -1087,8 +1127,16 @@ function openHwSheet(editId) {
 let hwMoodle = null;
 
 function hwChoiceTile(icon, label, action, id) {
-  return '<button type="button"' + (id ? ' id="' + id + '"' : '') + ' onclick="' + action + '" style="flex:1;display:flex;flex-direction:column;align-items:center;gap:6px;background:#f5f3f9;border:none;border-radius:14px;padding:12px 6px;cursor:pointer;font:inherit;font-size:0.8rem;font-weight:600;color:#1c1b1f;">'
-    + '<i data-lucide="' + icon + '" style="width:22px;height:22px;color:#6750a4;"></i>' + label + '</button>';
+  return '<button type="button" class="hwf-attach-tile"' + (id ? ' id="' + id + '"' : '') + ' onclick="' + action + '">'
+    + '<i data-lucide="' + icon + '"></i><span>' + label + '</span></button>';
+}
+
+function hwPickSubject(id) {
+  const sel = document.getElementById('hw-subject');
+  if (!sel) return;
+  sel.value = String(id);
+  document.querySelectorAll('#hwf-sub-chips .hwf-sub-chip').forEach(b => b.classList.toggle('on', b.dataset.id === String(id)));
+  renderHwDueSection();
 }
 
 // "Anhang hinzufügen" -> Auswahl: Foto/Datei, Moodle oder Link
@@ -1450,7 +1498,8 @@ async function saveHw() {
   const subject_id = parseInt(document.getElementById('hw-subject').value);
   const description = document.getElementById('hw-desc').value.trim();
   const due_date = getHwDueDateValue();
-  if (!description || !due_date) { showToast('Felder ausfüllen'); return; }
+  if (!description) { showToast('Bitte beschreiben, was zu tun ist'); return; }
+  if (!due_date) { showToast('Bitte ein Fälligkeitsdatum wählen'); return; }
 
   try {
     const payload = {
