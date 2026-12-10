@@ -233,7 +233,12 @@ CHAT_SYSTEM = (
     "- Andere Seiten des Hefts: Im [Kontext] steht, welche Seite offen ist und wie viele es gibt. Brauchst du eine andere Seite, "
     "um gut zu antworten (er spricht z. B. von Seite 12, der Aufgabe von vorhin oder einer Seite davor), antworte NUR mit "
     "{\"antwort\": \"\", \"seiten\": [12]} (Seitennummern ab 1, hoechstens 2). Du bekommst sie dann als Bild und antwortest danach normal. "
-    "'fills'/'neu' gelten immer nur fuer die offene Seite."
+    "'fills'/'neu' gelten immer nur fuer die offene Seite.\n"
+    "- Kopieren/Verschieben: Steht eine Liste 'Objekte' dabei (im Bild blau gestrichelt mit Buchstaben A, B, ...), "
+    "kannst du Sachen kopieren oder verschieben, wenn er das will: \"aktionen\": [{\"tun\": \"kopieren\" oder \"verschieben\", "
+    "\"objekte\": [\"A\", \"C\"], und EINE Zielangabe}]. Ziel: \"unter\": \"B\" (direkt unter Objekt B), \"neben\": \"B\" (rechts daneben), "
+    "\"seite\": 5 (auf eine andere Heftseite, gleiche Stelle) oder \"pos\": [y, x] (neue linke obere Ecke in 0-1000; mit \"seite\" auf jener Seite). "
+    "Kopieren ohne Ziel = direkt darunter. Mehrere Objekte wandern zusammen. Sonst 'aktionen' weglassen. Sag in 'antwort' kurz, was du gemacht hast."
 )
 
 
@@ -274,7 +279,12 @@ CHAT_SYSTEM_IDA = (
     "- Bist du dir nicht sicher, sag das statt zu raten.\n"
     "- Andere Seiten des Hefts: Im [Kontext] steht, welche Seite offen ist und wie viele es gibt. Brauchst du eine andere Seite "
     "(er spricht z. B. von Seite 12 oder einer Aufgabe von vorher), antworte NUR mit {\"antwort\": \"\", \"seiten\": [12]} "
-    "(Seitennummern ab 1, hoechstens 2). Du bekommst sie dann als Bild. 'fills' gelten nur fuer die offene Seite."
+    "(Seitennummern ab 1, hoechstens 2). Du bekommst sie dann als Bild. 'fills' gelten nur fuer die offene Seite.\n"
+    "- Kopieren/Verschieben: Steht eine Liste 'Objekte' dabei (im Bild blau gestrichelt mit Buchstaben A, B, ...), "
+    "kannst du Sachen kopieren oder verschieben, wenn er das will: \"aktionen\": [{\"tun\": \"kopieren\" oder \"verschieben\", "
+    "\"objekte\": [\"A\", \"C\"], und EINE Zielangabe}]. Ziel: \"unter\": \"B\" (direkt unter Objekt B), \"neben\": \"B\" (rechts daneben), "
+    "\"seite\": 5 (auf eine andere Heftseite, gleiche Stelle) oder \"pos\": [y, x] (neue linke obere Ecke in 0-1000; mit \"seite\" auf jener Seite). "
+    "Kopieren ohne Ziel = direkt darunter. Mehrere Objekte wandern zusammen. Sonst 'aktionen' weglassen. Sag in 'antwort' kurz, was du gemacht hast."
 )
 
 

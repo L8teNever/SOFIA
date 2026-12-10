@@ -22828,6 +22828,8 @@
     };
   }
 
+  // nur wenn er etwas bewegen/kopieren will, bekommt die KI die Objekte (sonst stoeren die Rahmen im Bild)
+  const AI_MOVE_RE = /(verschieb|schieb|kopier|dupliz|einf(ü|ue)g|f(ü|ue)g\S* .*ein|beweg|r(ü|ue)ber|r(ü|ue)nter|r(ü|ue)berschieb|nach (oben|unten|links|rechts)|setz\S* .*(nach|auf|unter|neben)|pack\S* .*(nach|auf|unter|neben)|tu\S* .*(nach|auf|unter|neben)|auf seite \d+|copy|move)/i;
   async function aiSend(question) {
     const q = String(question == null ? (aiInput ? aiInput.value : "") : question).trim();
     if (!q || aiBusy) return;
@@ -22874,7 +22876,9 @@
       let info = "";
       if (!quoteTurn && aiHasSheet()) {
         wait.set("schaut aufs Blatt…");
-        pack = await aiPagePack(!(viewOnly || myRole === "view"), false).catch(() => null);
+        const canEdit = !(viewOnly || myRole === "view");
+        const wantObj = canEdit && AI_MOVE_RE.test(q);
+        pack = await aiPagePack(canEdit, false, wantObj).catch(() => null);
         if (pack && !pack.error) {
           info =
             "\n\n[Bild: die aktuell sichtbare Seite, am Rand eine Skala 0-1000. " +
@@ -22883,6 +22887,11 @@
               : /^ida:/.test(aiChosenModel() || "")
                 ? "Keine Felder oder Luecken erkannt - 'fills' bleibt leer.]"
                 : "Keine Felder automatisch erkannt - Luecken bei Bedarf selbst unter 'neu' angeben.]");
+          if (pack.objList)
+            info +=
+              "\n\n[Objekte auf der Seite (blau gestrichelt, Buchstabe oben links) zum Kopieren/Verschieben mit 'aktionen'; Lage [ymin, xmin, ymax, xmax] in 0-1000:\n" +
+              pack.objList +
+              "]";
         } else pack = null;
         wait.set("denkt nach…");
       }
@@ -22943,11 +22952,26 @@
       const lines = pack && wants ? aiShowFills(got.fills, pack, got.neu) : null;
       let shown = answer;
       if (lines) shown = (answer ? answer + "\n\n" : "") + aiFillSummary(lines);
+      // Kopieren/Verschieben: sofort ausfuehren, im Chat mit "Rueckgaengig"
+      const ran = pack && pack.objects && pack.objects.length && got && Array.isArray(got.aktionen) && got.aktionen.length ? aiRunActions(got.aktionen, pack) : null;
+      if (ran && ran.done.length) shown = (shown ? shown + "\n\n" : "") + ran.done.join("\n");
       if (!shown && got && Array.isArray(got.seiten) && got.seiten.length)
         shown = "Ich bräuchte dafür noch Seite " + got.seiten.join(", ") + " – die konnte ich gerade nicht laden.";
       if (!shown) shown = String(d.text || "").trim() || "(keine Antwort)";
       aiTurns.push({ role: "model", text: shown });
       const acts = lines ? aiFillActs() : [];
+      if (ran && ran.undoActs.length) {
+        let undone = false;
+        acts.push({
+          label: "Rückgängig",
+          run: () => {
+            if (undone) return;
+            undone = true;
+            aiUndoActions(ran.undoActs);
+            showToast("Rückgängig gemacht");
+          },
+        });
+      }
       if (answer) {
         acts.push({ label: "Aufs Blatt", run: () => aiTextToBoard(aiPlainMathText(answer)) });
         acts.push({
@@ -23142,7 +23166,7 @@
   // [ymin, xmin, ymax, xmax] in 0-1000 bezogen auf genau dieses Bild - so rechnen wir sie exakt
   // ins Blatt zurueck (die Aufnahme hat einen Rand und kann am Bildschirmrand abgeschnitten sein).
   // withFields=false: ohne erkannte Felder. {area, fields, image, list, toWorld, ocr} oder {error}
-  async function aiPagePack(withFields, fit = true) {
+  async function aiPagePack(withFields, fit = true, withObjects = false) {
     let area = aiFillArea();
     // ganze Seite auf den Bildschirm, sonst fehlt ein Teil im Bild; im Chat nicht springen,
     // dann zaehlt nur der sichtbare Teil der Seite
@@ -23196,6 +23220,9 @@
         }
       f.leftText = near ? String(near.t || "").trim().toLowerCase() : "";
     }
+    // Sachen auf der Seite (Handschrift-Bloecke, Textfelder, Bilder ...) mit Buchstaben - die KI
+    // kann sie kopieren oder verschieben
+    const objects = withObjects ? aiObjectsIn(area) : [];
     let map = null; // Bildpixel <-> Welt
     const image = captureWorldRect(area, 1600, (cx, toPx) => {
       const W = cx.canvas.width;
@@ -23250,6 +23277,26 @@
         cx.fillStyle = "#fff";
         cx.fillText(label, lx + 4, ly + lh / 2 + 1);
       });
+      // Objekte: blau gestrichelt, Buchstabe oben links aussen
+      objects.forEach((o) => {
+        const a = toPx(o.b.minX, o.b.minY);
+        const b = toPx(o.b.maxX, o.b.maxY);
+        cx.strokeStyle = "rgba(11,87,208,0.85)";
+        cx.lineWidth = 2;
+        cx.setLineDash([5, 4]);
+        cx.strokeRect(a.x - 3, a.y - 3, b.x - a.x + 6, b.y - a.y + 6);
+        cx.setLineDash([]);
+        const tw = cx.measureText(o.key).width + 8;
+        const lh = fs + 4;
+        const lx = Math.max(0, a.x - 3);
+        const ly = Math.max(0, a.y - 3 - lh);
+        cx.fillStyle = "#fff";
+        cx.fillRect(lx - 2, ly - 2, tw + 4, lh + 4);
+        cx.fillStyle = "rgba(11,87,208,1)";
+        cx.fillRect(lx, ly, tw, lh);
+        cx.fillStyle = "#fff";
+        cx.fillText(o.key, lx + 4, ly + lh / 2 + 1);
+      });
     });
     if (!image || !map) return { error: "Konnte die Seite nicht als Bild aufnehmen." };
     const sx = (map.p1.x - map.p0.x) / (area.maxX - area.minX || 1);
@@ -23265,7 +23312,184 @@
     const list = fields
       .map((f, i) => i + ": " + (f.t === "check" ? "Ankreuzfeld" : f.gap ? "Luecke" : "Textfeld") + (f.desc ? " " + f.desc : "") + " [" + toBox(f.x0, f.y0, f.x1, f.y1).join(", ") + "]")
       .join("\n");
-    return { area, fields, image, list, toWorld, toBox, ocr };
+    const objList = objects.map((o) => o.key + ": " + o.desc + " [" + toBox(o.b.minX, o.b.minY, o.b.maxX, o.b.maxY).join(", ") + "]").join("\n");
+    return { area, fields, image, list, toWorld, toBox, ocr, objects, objList };
+  }
+
+  // ---- KI: Sachen auf dem Blatt kopieren/verschieben ----
+  const aiObjKey = (i) => (i < 26 ? String.fromCharCode(65 + i) : String.fromCharCode(65 + Math.floor(i / 26) - 1) + String.fromCharCode(65 + (i % 26)));
+  function aiObjectsIn(area) {
+    const inArea = (b) => {
+      const cx = (b.minX + b.maxX) / 2;
+      const cy = (b.minY + b.maxY) / 2;
+      return cx >= area.minX && cx <= area.maxX && cy >= area.minY && cy <= area.maxY;
+    };
+    const ink = [];
+    const solo = [];
+    for (const st of boardStrokes.values()) {
+      if (!inOpenLayer(st)) continue;
+      const b = st.bbox || strokeWorldBBox(st);
+      if (!b || !Number.isFinite(b.minX) || !inArea(b)) continue;
+      if ((st.tool === "pen" || st.tool === "marker") && !(st.extra && st.extra.shape)) ink.push({ st, b });
+      else solo.push({ st, b });
+      if (ink.length + solo.length > 3000) break;
+    }
+    // Handschrift: nahe Striche zu Bloecken (Woerter/Zeilen) zusammenfassen
+    const par = ink.map((_, i) => i);
+    const find = (i) => (par[i] === i ? i : (par[i] = find(par[i])));
+    const GX = 26;
+    const GY = 9;
+    const order = ink.map((_, i) => i).sort((a, b) => ink[a].b.minX - ink[b].b.minX);
+    for (let a = 0; a < order.length; a++) {
+      const A = ink[order[a]].b;
+      for (let c = a + 1; c < order.length; c++) {
+        const B = ink[order[c]].b;
+        if (B.minX > A.maxX + GX) break;
+        if (B.minY > A.maxY + GY || B.maxY < A.minY - GY) continue;
+        par[find(order[a])] = find(order[c]);
+      }
+    }
+    const groups = new Map();
+    ink.forEach((x, i) => {
+      const r = find(i);
+      if (!groups.has(r)) groups.set(r, []);
+      groups.get(r).push(x);
+    });
+    const out = [];
+    for (const g of groups.values()) {
+      const b = unionBBox(g.map((x) => x.b));
+      if ((b.maxX - b.minX) * (b.maxY - b.minY) < 30 && g.length < 2) continue; // Punkte/Fussel
+      const marker = g.every((x) => x.st.tool === "marker");
+      out.push({ ids: g.map((x) => x.st.id), b, desc: marker ? "Textmarker" : "Handschrift (" + g.length + " Striche)" });
+    }
+    for (const { st, b } of solo) {
+      let desc = "Objekt";
+      if (isTypedText(st)) desc = 'Textfeld "' + String((st.points[0] && st.points[0].text) || "").replace(/\s+/g, " ").trim().slice(0, 60) + '"';
+      else if (st.tool === "table") desc = "Tabelle";
+      else if (st.tool === "image") desc = st.extra && st.extra.koord ? "Koordinatensystem" : "Bild";
+      else if (st.extra && st.extra.shape) desc = "Form (" + st.extra.shape + ")";
+      out.push({ ids: [st.id], b, desc });
+    }
+    // oben nach unten, links nach rechts; hoechstens 40
+    out.sort((p, q) => p.b.minY - q.b.minY || p.b.minX - q.b.minX);
+    return out.slice(0, 40).map((o, i) => Object.assign(o, { key: aiObjKey(i) }));
+  }
+  // {tun, objekte, seite?, pos?, unter?, neben?} ausfuehren; ein Rueckgaengig-Schritt je Aktion
+  function aiRunActions(acts, pack) {
+    const done = [];
+    const undoActs = [];
+    const objs = new Map((pack.objects || []).map((o) => [o.key, o]));
+    const rects = notebook && !boardEditId ? pageRects(notebook) : null;
+    const pageOf = (b) => {
+      if (!rects) return null;
+      const cy = (b.minY + b.maxY) / 2;
+      const cx = (b.minX + b.maxX) / 2;
+      return rects.find((r) => cx >= r.x && cx <= r.x + r.w && cy >= r.y && cy <= r.y + r.h) || null;
+    };
+    for (const a of Array.isArray(acts) ? acts.slice(0, 10) : []) {
+      if (!a || typeof a !== "object") continue;
+      const tun = String(a.tun || a.aktion || "").toLowerCase();
+      const copy = tun.startsWith("kopier") || tun === "copy" || tun === "duplizieren";
+      const move = tun.startsWith("verschieb") || tun === "move";
+      if (!copy && !move) continue;
+      const keys = (Array.isArray(a.objekte) ? a.objekte : [a.objekte]).map((k) => String(k || "").trim().toUpperCase()).filter((k) => objs.has(k));
+      if (!keys.length) continue;
+      const ids = [...new Set(keys.flatMap((k) => objs.get(k).ids))].filter((id) => boardStrokes.has(id));
+      if (!ids.length) continue;
+      const U = unionBBox(ids.map((id) => boardStrokes.get(id).bbox || strokeWorldBBox(boardStrokes.get(id))));
+      const W = U.maxX - U.minX;
+      const H = U.maxY - U.minY;
+      const src = pageOf(U);
+      let tx = null;
+      let ty = null;
+      let dest = src;
+      const seite = parseInt(a.seite, 10);
+      const pos = Array.isArray(a.pos) && a.pos.length >= 2 && a.pos.every((v) => Number.isFinite(Number(v))) ? a.pos.map(Number) : null;
+      const ref = (k) => objs.get(String(k || "").trim().toUpperCase());
+      if (rects && Number.isFinite(seite) && seite >= 1 && seite <= rects.length && rects[seite - 1] !== src) {
+        dest = rects[seite - 1];
+        if (pos) {
+          tx = dest.x + (pos[1] / 1000) * dest.w;
+          ty = dest.y + (pos[0] / 1000) * dest.h;
+        } else if (src) {
+          tx = dest.x + (U.minX - src.x);
+          ty = dest.y + (U.minY - src.y);
+        } else {
+          tx = dest.x + 40;
+          ty = dest.y + 60;
+        }
+      } else if (ref(a.unter)) {
+        const r = ref(a.unter).b;
+        tx = r.minX;
+        ty = r.maxY + 14;
+      } else if (ref(a.neben)) {
+        const r = ref(a.neben).b;
+        tx = r.maxX + 24;
+        ty = r.minY;
+      } else if (pos) {
+        const w = pack.toWorld(pos[1], pos[0]);
+        tx = w.x;
+        ty = w.y;
+        dest = pageOf({ minX: tx, maxX: tx + W, minY: ty, maxY: ty + H }) || src;
+      } else if (copy) {
+        tx = U.minX;
+        ty = U.maxY + 14;
+      } else continue;
+      // auf der Zielseite halten
+      if (dest) {
+        tx = Math.max(dest.x + 4, Math.min(dest.x + dest.w - W - 4, tx));
+        ty = Math.max(dest.y + 4, Math.min(dest.y + dest.h - H - 4, ty));
+      }
+      const dx = tx - U.minX;
+      const dy = ty - U.minY;
+      if (Math.abs(dx) < 0.5 && Math.abs(dy) < 0.5 && move) continue;
+      const shift = (pts) => pts.map((p) => ({ ...p, x: p.x + dx, y: p.y + dy }));
+      if (copy) {
+        const added = [];
+        for (const id of ids) {
+          const n = cloneStroke(boardStrokes.get(id));
+          n.id = uuid();
+          n.points = shift(n.points);
+          if (n.extra && n.extra.boardPage) {
+            delete n.extra.boardPage;
+            if (!Object.keys(n.extra).length) delete n.extra;
+          }
+          n.bbox = makeBBox(n.points);
+          putStroke(n);
+          added.push(cloneStroke(boardStrokes.get(n.id) || n));
+        }
+        const act = { type: "add_many", strokes: added };
+        pushUndo(act);
+        undoActs.push(act);
+      } else {
+        const moves = [];
+        for (const id of ids) {
+          const st = boardStrokes.get(id);
+          const before = st.points.map((p) => ({ ...p }));
+          st.points = shift(st.points);
+          st.bbox = strokeWorldBBox(st);
+          const ex = st.extra ? JSON.parse(JSON.stringify(st.extra)) : null;
+          moves.push({ id, before, after: st.points.map((p) => ({ ...p })), beforeExtra: ex, afterExtra: ex, beforeSize: st.size, afterSize: st.size });
+          wsSend({ type: "stroke_move", stroke: serializeStroke(st) });
+        }
+        const act = { type: "move", moves };
+        pushUndo(act);
+        undoActs.push(act);
+      }
+      const where = dest && dest !== src && rects ? " → Seite " + (rects.indexOf(dest) + 1) : "";
+      done.push((copy ? "Kopiert: " : "Verschoben: ") + keys.join(", ") + where);
+    }
+    if (undoActs.length) requestRedraw();
+    return { done, undoActs };
+  }
+  function aiUndoActions(list) {
+    for (const act of list.slice().reverse()) {
+      const i = undoStack.lastIndexOf(act);
+      if (i >= 0) undoStack.splice(i, 1);
+      applyAction(act, -1);
+    }
+    updateUndoRedoButtons();
+    requestRedraw();
   }
 
   // Vorschlag der KI fuer eine neue Luecke (kein erkanntes Feld) aufs Blatt einrasten:
