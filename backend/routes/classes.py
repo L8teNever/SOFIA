@@ -68,6 +68,11 @@ async def save_untis(class_id: int, data: UntisCredentials, db: AsyncSession = D
     cls = result.scalar_one_or_none()
     if not cls:
         raise HTTPException(404)
+    missing = [n for n, v in (("Server", data.url), ("Schule", data.school), ("Klasse", data.class_name), ("Benutzername", data.username)) if not (v or "").strip()]
+    if not data.password and not cls.untis_password_enc:
+        missing.append("Passwort")
+    if missing:
+        raise HTTPException(400, "Bitte noch ausfüllen: " + ", ".join(missing))
     f = get_fernet()
     cls.untis_url    = data.url
     cls.untis_school = data.school
