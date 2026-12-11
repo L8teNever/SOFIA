@@ -131,6 +131,10 @@ async def _migrate_columns(conn):
         await conn.execute(text("ALTER TABLE chat_messages ADD COLUMN client_id TEXT"))
     await conn.execute(text("CREATE UNIQUE INDEX IF NOT EXISTS ux_chat_messages_client ON chat_messages(sender_id, client_id)"))
 
+    result_nt = await conn.execute(text("PRAGMA table_info(notifications)"))
+    if "url" not in {row[1] for row in result_nt.fetchall()}:
+        await conn.execute(text("ALTER TABLE notifications ADD COLUMN url TEXT"))
+
     result_ns = await conn.execute(text("PRAGMA table_info(user_notification_settings)"))
     existing_ns = {row[1] for row in result_ns.fetchall()}
     if "chat_new" not in existing_ns:

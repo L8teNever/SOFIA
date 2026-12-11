@@ -1,14 +1,86 @@
 <div class="page" id="page-notifications" style="background:#f5f3f9;">
   <div id="ph-notifications"></div>
 
-  <div class="page-scroll-1col no-scrollbar"><div class="page-inner">
-    <!-- Push-Status-Banner -->
-    <div id="push-status" style="padding-bottom:8px;"></div>
+  <div class="page-scroll-1col no-scrollbar"><div class="page-inner" style="padding-bottom:32px;">
+    <!-- Push auf diesem Gerät -->
+    <div id="push-status"></div>
 
-    <!-- Notification list -->
+    <!-- Alle / Ungelesen -->
+    <div id="notif-filter" style="display:none;background:#ece6f3;border-radius:16px;padding:4px;gap:4px;margin:4px 0 6px;">
+      <button class="m3-seg-btn active" data-f="all" onclick="setNotifFilter('all')" style="flex:1;">Alle</button>
+      <button class="m3-seg-btn" data-f="unread" onclick="setNotifFilter('unread')" style="flex:1;">Ungelesen<span id="notif-unread-pill" class="notif-pill"></span></button>
+    </div>
+
     <div id="notif-list"></div>
+    <div id="notif-more" style="display:none;text-align:center;padding:8px 0 4px;">
+      <button class="m3-btn-tonal" onclick="loadOlderNotifications(this)" style="padding:10px 20px;">Ältere laden</button>
+    </div>
   </div></div>
 </div>
+
+<style>
+#page-notifications .notif-section {
+  font-size: 0.78rem; font-weight: 700; color: #6750a4; letter-spacing: 0.02em;
+  margin: 18px 4px 8px;
+}
+#page-notifications .notif-card {
+  background: #fff; border-radius: 20px; overflow: hidden;
+  box-shadow: 0 1px 2px rgba(28, 27, 31, 0.05);
+}
+#page-notifications .notif-item {
+  display: flex; align-items: flex-start; gap: 12px; width: 100%;
+  padding: 13px 14px; border: none; background: transparent; text-align: left;
+  font-family: inherit; color: inherit; cursor: pointer; position: relative;
+  -webkit-tap-highlight-color: transparent; transition: background 0.15s;
+}
+#page-notifications .notif-item + .notif-item { border-top: 1px solid #f1edf5; }
+#page-notifications .notif-item:active { background: #f6f2fb; }
+#page-notifications .notif-item.unread { background: #f7f2ff; }
+#page-notifications .notif-icon {
+  width: 40px; height: 40px; border-radius: 14px; flex-shrink: 0;
+  display: flex; align-items: center; justify-content: center;
+}
+#page-notifications .notif-icon i, #page-notifications .notif-icon svg { width: 20px; height: 20px; }
+#page-notifications .notif-main { flex: 1; min-width: 0; }
+#page-notifications .notif-top { display: flex; align-items: baseline; gap: 8px; }
+#page-notifications .notif-title {
+  flex: 1; min-width: 0; font-size: 0.92rem; font-weight: 600; color: #1c1b1f;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+#page-notifications .notif-item.unread .notif-title { font-weight: 750; }
+#page-notifications .notif-time { font-size: 0.72rem; color: #79747e; flex-shrink: 0; }
+#page-notifications .notif-item.unread .notif-time { color: #6750a4; font-weight: 700; }
+#page-notifications .notif-body {
+  font-size: 0.83rem; color: #49454f; line-height: 1.4; margin-top: 2px;
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+  white-space: pre-line; word-break: break-word;
+}
+#page-notifications .notif-meta { display: flex; align-items: center; gap: 6px; margin-top: 6px; font-size: 0.72rem; color: #79747e; }
+#page-notifications .notif-count {
+  background: #eaddff; color: #4f378b; font-weight: 700; border-radius: 999px; padding: 1px 8px;
+}
+#page-notifications .notif-dot {
+  width: 8px; height: 8px; border-radius: 50%; background: #6750a4; flex-shrink: 0; margin-top: 16px;
+}
+#page-notifications .notif-pill {
+  display: none; margin-left: 6px; min-width: 18px; padding: 0 6px; height: 18px; line-height: 18px;
+  border-radius: 999px; background: #6750a4; color: #fff; font-size: 0.7rem; font-weight: 700;
+}
+#page-notifications .m3-seg-btn.active .notif-pill { background: #fff; color: #6750a4; }
+#page-notifications .push-card {
+  display: flex; align-items: center; gap: 12px; background: #fff; border-radius: 20px;
+  padding: 12px 14px; margin: 4px 0 10px;
+}
+#page-notifications .push-card .notif-icon { width: 36px; height: 36px; border-radius: 12px; }
+#page-notifications .push-card-text { flex: 1; min-width: 0; }
+#page-notifications .push-card-title { font-size: 0.88rem; font-weight: 700; color: #1c1b1f; }
+#page-notifications .push-card-sub { font-size: 0.76rem; color: #79747e; margin-top: 1px; }
+#page-notifications .push-card-btn {
+  border: none; border-radius: 999px; padding: 9px 14px; font: inherit; font-size: 0.8rem; font-weight: 700;
+  background: #6750a4; color: #fff; cursor: pointer; flex-shrink: 0;
+}
+#page-notifications .push-card-btn.quiet { background: #f3edf7; color: #6750a4; }
+</style>
 
 <script>
 document.getElementById('ph-notifications').outerHTML = pageHeader({
@@ -19,6 +91,75 @@ document.getElementById('ph-notifications').outerHTML = pageHeader({
     </button>`
 });
 
+let notifItems = [];
+let notifFilter = 'all';
+let notifHasMore = false;
+
+// Art einer Benachrichtigung: Symbol, Farbe und Ziel beim Antippen.
+// Die Titel beginnen mit einem Emoji (siehe notification_scheduler.py); das Emoji
+// ersetzt hier das Symbol und fällt im Titel weg.
+const NOTIF_KINDS = {
+  chat:      { icon: 'message-circle', bg: '#dcf5e3', fg: '#146c2e', page: 'chat' },
+  homework:  { icon: 'book-open',      bg: '#eaddff', fg: '#4f378b', page: 'homework' },
+  event:     { icon: 'calendar',       bg: '#d7e8ff', fg: '#0b57d0', page: 'calendar' },
+  cancel:    { icon: 'circle-x',       bg: '#fde2e0', fg: '#b3261e', page: 'timetable' },
+  substitute:{ icon: 'repeat',         bg: '#fff0d1', fg: '#8a5300', page: 'timetable' },
+  room:      { icon: 'door-open',      bg: '#fff0d1', fg: '#8a5300', page: 'timetable' },
+  lesson:    { icon: 'clock',          bg: '#e6eef8', fg: '#36597e', page: 'timetable' },
+  breaktime: { icon: 'coffee',         bg: '#f3e8dc', fg: '#7a4b1c', page: 'timetable' },
+  schoolout: { icon: 'backpack',       bg: '#eaddff', fg: '#4f378b', page: 'homework' },
+  meal:      { icon: 'utensils',       bg: '#ffe4d1', fg: '#9c4300', page: 'mealplan' },
+  other:     { icon: 'bell',           bg: '#ece6f3', fg: '#6750a4', page: null },
+};
+const NOTIF_EMOJI = [
+  ['📚', 'homework'], ['📅', 'event'], ['❌', 'cancel'], ['🔄', 'substitute'], ['🚪', 'room'],
+  ['🔔', 'lesson'], ['⏱️', 'lesson'], ['⏱', 'lesson'], ['☕', 'breaktime'], ['🎒', 'schoolout'], ['🍴', 'meal'],
+];
+
+function notifInfo(n) {
+  let title = String(n.title || '').trim();
+  let kind = null;
+  for (const [emo, k] of NOTIF_EMOJI) {
+    if (title.startsWith(emo)) { kind = k; title = title.slice(emo.length).replace(/^[️\s]+/, ''); break; }
+  }
+  if (!kind) {
+    if (n.url && n.url.startsWith('/chat')) kind = 'chat';
+    else if (/fällt aus$/.test(title)) kind = 'cancel';
+    else if (/speiseplan|mensa/i.test(title)) kind = 'meal';
+    // ältere Chat-Benachrichtigungen ohne Ziel: Titel ist der Name, in Gruppen mit „[Gruppe]“
+    // Alle anderen Titel vom System beginnen mit Emoji. Ohne: ältere Chat-Benachrichtigung,
+    // der Titel ist der Name (in Gruppen „Name [Gruppe]“)
+    else if (title.length <= 60) kind = 'chat';
+    else kind = 'other';
+  }
+  return { kind, title, ...NOTIF_KINDS[kind] };
+}
+
+// Server speichert ohne Zeitzone in UTC („2026-12-10T15:31:21“)
+function notifDate(s) {
+  if (!s) return new Date();
+  return new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(s) ? s : s + 'Z');
+}
+function notifDayKey(d) { return d.getFullYear() + '-' + d.getMonth() + '-' + d.getDate(); }
+
+function notifSection(d) {
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const day = new Date(d); day.setHours(0, 0, 0, 0);
+  const diff = Math.round((today - day) / 86400000);
+  if (diff <= 0) return 'Heute';
+  if (diff === 1) return 'Gestern';
+  if (diff < 7) return day.toLocaleDateString('de-DE', { weekday: 'long' });
+  if (day.getFullYear() === today.getFullYear()) return day.toLocaleDateString('de-DE', { day: 'numeric', month: 'long' });
+  return day.toLocaleDateString('de-DE', { day: 'numeric', month: 'long', year: 'numeric' });
+}
+
+function notifTimeLabel(d) {
+  const mins = Math.floor((Date.now() - d.getTime()) / 60000);
+  if (mins < 1) return 'jetzt';
+  if (mins < 60) return `vor ${mins} Min.`;
+  return d.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' });
+}
+
 async function init_notifications() {
   renderPushStatus();
   loadNotifications();
@@ -27,94 +168,179 @@ async function init_notifications() {
 async function renderPushStatus() {
   const el = document.getElementById('push-status');
   if (!el) return;
+  const card = (icon, bg, fg, title, sub, btn = '') => `<div class="push-card">
+      <div class="notif-icon" style="background:${bg};color:${fg};"><i data-lucide="${icon}"></i></div>
+      <div class="push-card-text"><div class="push-card-title">${title}</div><div class="push-card-sub">${sub}</div></div>
+      ${btn}
+    </div>`;
+  let html;
   if (!('Notification' in window) || !('serviceWorker' in navigator) || !('PushManager' in window)) {
-    el.innerHTML = '<div style="font-size:0.8rem;color:#79747e;padding:8px 0;">Push wird von diesem Browser nicht unterstützt.</div>';
-    return;
-  }
-  const perm = Notification.permission;
-  if (perm === 'denied') {
-    el.innerHTML = '<div style="font-size:0.8rem;color:#b3261e;padding:8px 0;">Benachrichtigungen blockiert – bitte in Browser-Einstellungen erlauben.</div>';
-    return;
-  }
-  const reg = await navigator.serviceWorker.ready.catch(() => null);
-  const sub = reg ? await reg.pushManager.getSubscription().catch(() => null) : null;
-  if (sub) {
-    el.innerHTML = `<div style="display:flex;align-items:center;gap:10px;padding:8px 0;">
-      <span style="color:#146c2e;font-size:0.82rem;font-weight:600;">✓ Push aktiv</span>
-      <button onclick="disablePush()" style="background:none;border:none;font-size:0.78rem;color:#79747e;cursor:pointer;text-decoration:underline;padding:0;">Deaktivieren</button>
-    </div>`;
+    html = card('bell-off', '#ece6f3', '#79747e', 'Push nicht möglich', 'Dieser Browser unterstützt keine Push-Benachrichtigungen. Auf dem iPhone die App zum Home-Bildschirm hinzufügen.');
+  } else if (Notification.permission === 'denied') {
+    html = card('bell-off', '#fde2e0', '#b3261e', 'Benachrichtigungen blockiert', 'In den Einstellungen des Handys oder Browsers für Sofia erlauben.');
   } else {
-    el.innerHTML = `<div style="padding:8px 0;">
-      <button class="m3-btn-tonal" style="width:100%;" onclick="enablePush(this)">Push-Benachrichtigungen aktivieren</button>
-    </div>`;
+    const reg = await navigator.serviceWorker.ready.catch(() => null);
+    const sub = reg ? await reg.pushManager.getSubscription().catch(() => null) : null;
+    html = sub
+      ? card('bell-ring', '#dcf5e3', '#146c2e', 'Push ist an', 'Auf diesem Gerät',
+          '<button class="push-card-btn quiet" onclick="disablePush(this)">Ausschalten</button>')
+      : card('bell', '#eaddff', '#4f378b', 'Push ist aus', 'Neues landet nur hier in der Liste',
+          '<button class="push-card-btn" onclick="enablePush(this)">Einschalten</button>');
   }
+  if (!document.getElementById('push-status')) return;
+  el.innerHTML = html;
+  if (window.lucide) lucide.createIcons({ root: el });
 }
 
 async function loadNotifications() {
   const list = document.getElementById('notif-list');
+  if (!notifItems.length) list.innerHTML = '<div style="text-align:center;padding:40px 0;opacity:0.4;font-size:0.9rem;">Wird geladen…</div>';
+  const items = await API.notifications().catch(() => null);
+  if (!document.getElementById('notif-list')) return;
+  if (!items) {
+    list.innerHTML = emptyState({ icon: 'wifi-off', title: 'Konnte nicht laden', subtitle: 'Prüf die Verbindung und öffne die Seite nochmal.', hidden: false });
+    lucide.createIcons({ root: list });
+    return;
+  }
+  notifItems = items;
+  notifHasMore = items.length >= 50;
+  renderNotifications();
+}
+
+async function loadOlderNotifications(btn) {
+  const last = notifItems[notifItems.length - 1];
+  if (!last) return;
+  if (btn) { btn.disabled = true; btn.textContent = 'Wird geladen…'; }
+  const more = await API.notifications(last.id).catch(() => null);
+  if (btn) { btn.disabled = false; btn.textContent = 'Ältere laden'; }
+  if (!more) { showToast('Konnte nicht laden'); return; }
+  notifItems = notifItems.concat(more.filter(m => !notifItems.some(n => n.id === m.id)));
+  notifHasMore = more.length >= 50;
+  renderNotifications();
+}
+
+// Aufeinanderfolgende Nachrichten aus demselben Chat am selben Tag werden eine Karte
+function notifGroups(items) {
+  const groups = [];
+  for (const n of items) {
+    const info = notifInfo(n);
+    const d = notifDate(n.created_at);
+    const prev = groups[groups.length - 1];
+    const chatKey = info.kind === 'chat' ? (n.url || info.title) : null;
+    if (prev && chatKey && prev.chatKey === chatKey && prev.day === notifDayKey(d)) {
+      prev.items.push(n);
+      if (!n.is_read) prev.unread = true;
+      continue;
+    }
+    groups.push({ items: [n], info, date: d, day: notifDayKey(d), chatKey, unread: !n.is_read });
+  }
+  return groups;
+}
+
+function renderNotifications() {
+  const list = document.getElementById('notif-list');
+  if (!list) return;
+  const unreadCount = notifItems.filter(n => !n.is_read).length;
   const readAllBtn = document.getElementById('notif-read-all-btn');
-  list.innerHTML = '<div style="text-align:center;padding:40px 0;opacity:0.4;font-size:0.9rem;">Wird geladen…</div>';
+  if (readAllBtn) readAllBtn.style.display = unreadCount ? 'inline-flex' : 'none';
+  const pill = document.getElementById('notif-unread-pill');
+  if (pill) { pill.style.display = unreadCount ? 'inline-block' : 'none'; pill.textContent = unreadCount > 99 ? '99+' : unreadCount; }
+  const filterEl = document.getElementById('notif-filter');
+  if (filterEl) filterEl.style.display = notifItems.length ? 'flex' : 'none';
+  const more = document.getElementById('notif-more');
+  if (more) more.style.display = notifHasMore ? 'block' : 'none';
 
-  const items = await API.notifications().catch(() => []);
-
-  // Mark all as read
-  const hasUnread = items.some(n => !n.is_read);
-  if (readAllBtn) readAllBtn.style.display = hasUnread ? 'inline-flex' : 'none';
-
-  if (!items.length) {
-    list.innerHTML = emptyState({ icon: 'bell-off', title: 'Keine Benachrichtigungen', hidden: false });
-    lucide.createIcons();
+  if (!notifItems.length) {
+    list.innerHTML = emptyState({ icon: 'bell-off', title: 'Keine Benachrichtigungen', subtitle: 'Neue Hausaufgaben, Ausfälle und Nachrichten erscheinen hier.', hidden: false });
+    lucide.createIcons({ root: list });
     return;
   }
 
-  list.innerHTML = items.map(n => {
-    const date = new Date(n.created_at);
-    const dateStr = date.toLocaleDateString('de-DE', { day:'2-digit', month:'short' });
-    const timeStr = date.toLocaleTimeString('de-DE', { hour:'2-digit', minute:'2-digit' });
-    return `<div onclick="markOneRead(${n.id}, this)"
-      style="background:${n.is_read ? '#fff' : '#eaddff'};border-radius:16px;padding:14px 16px;margin-bottom:8px;cursor:pointer;transition:background 0.3s;">
-      <div style="display:flex;align-items:flex-start;gap:10px;">
-        <div style="width:8px;height:8px;border-radius:50%;background:${n.is_read ? 'transparent' : '#6750a4'};flex-shrink:0;margin-top:6px;"></div>
-        <div style="flex:1;min-width:0;">
-          <div style="font-weight:${n.is_read ? '500' : '700'};font-size:0.92rem;margin-bottom:2px;">${escHtml(n.title)}</div>
-          ${n.body ? `<div style="font-size:0.82rem;color:#49454f;line-height:1.4;">${escHtml(n.body)}</div>` : ''}
-          <div style="font-size:0.72rem;color:#79747e;margin-top:6px;">${dateStr} · ${timeStr}</div>
+  let groups = notifGroups(notifItems);
+  if (notifFilter === 'unread') groups = groups.filter(g => g.unread);
+  if (!groups.length) {
+    list.innerHTML = emptyState({ icon: 'check-check', title: 'Alles gelesen', hidden: false });
+    lucide.createIcons({ root: list });
+    return;
+  }
+
+  window._notifGroups = groups;
+  let html = '';
+  let section = null;
+  groups.forEach((g, gi) => {
+    const sec = notifSection(g.date);
+    if (sec !== section) {
+      if (section !== null) html += '</div>';
+      html += `<div class="notif-section">${escHtml(sec)}</div><div class="notif-card">`;
+      section = sec;
+    }
+    const n = g.items[0];
+    const extra = g.items.length - 1;
+    const meta = extra > 0
+      ? `<div class="notif-meta"><span class="notif-count">+${extra} ${extra === 1 ? 'weitere Nachricht' : 'weitere Nachrichten'}</span></div>`
+      : '';
+    html += `<button class="notif-item${g.unread ? ' unread' : ''}" onclick="openNotifGroup(${gi})">
+      <div class="notif-icon" style="background:${g.info.bg};color:${g.info.fg};"><i data-lucide="${g.info.icon}"></i></div>
+      <div class="notif-main">
+        <div class="notif-top">
+          <div class="notif-title">${escHtml(g.info.title)}</div>
+          <div class="notif-time">${notifTimeLabel(g.date)}</div>
         </div>
+        ${n.body ? `<div class="notif-body">${escHtml(n.body)}</div>` : ''}
+        ${meta}
       </div>
-    </div>`;
-  }).join('');
+      ${g.unread ? '<div class="notif-dot"></div>' : ''}
+    </button>`;
+  });
+  html += '</div>';
+  list.innerHTML = html;
+  lucide.createIcons({ root: list });
 }
 
-async function markOneRead(id, el) {
-  await API.markRead(id).catch(() => {});
-  if (el) {
-    el.style.background = '#fff';
-    const dot = el.querySelector('div[style*="border-radius:50%"]');
-    if (dot) dot.style.background = 'transparent';
-    const title = el.querySelector('div[style*="font-weight"]');
-    if (title) title.style.fontWeight = '500';
+function setNotifFilter(f) {
+  notifFilter = f;
+  document.querySelectorAll('#notif-filter .m3-seg-btn').forEach(b => b.classList.toggle('active', b.dataset.f === f));
+  renderNotifications();
+}
+
+// Antippen: als gelesen markieren und dorthin, worum es geht
+async function openNotifGroup(gi) {
+  const g = (window._notifGroups || [])[gi];
+  if (!g) return;
+  const unreadIds = g.items.filter(n => !n.is_read).map(n => n.id);
+  if (unreadIds.length) {
+    g.items.forEach(n => { n.is_read = true; });
+    const p = unreadIds.length === 1 ? API.markRead(unreadIds[0]) : API.markManyRead(unreadIds);
+    p.catch(() => {});
+    renderNotifications();
   }
-  const readAllBtn = document.getElementById('notif-read-all-btn');
-  if (readAllBtn) {
-    const remaining = document.querySelectorAll('#notif-list [style*="background:#eaddff"]');
-    if (remaining.length === 0) readAllBtn.style.display = 'none';
+  const url = g.items[0].url;
+  if (url && url.startsWith('/chat/')) {
+    // Chat-Seite liest den Chat aus der Adresse
+    history.pushState({ page: 'chat' }, '', url);
+    openPage('chat', null, true);
+    return;
   }
+  if (g.info.page) openPage(g.info.page);
 }
 
 async function markAllReadAndRefresh() {
+  notifItems.forEach(n => { n.is_read = true; });
+  renderNotifications();
   await API.markAllRead().catch(() => {});
   loadNotifications();
 }
 
 async function enablePush(btn) {
-  if (btn) { btn.disabled = true; btn.textContent = 'Wird aktiviert…'; }
+  if (btn) { btn.disabled = true; btn.textContent = 'Moment…'; }
   const ok = await Push.subscribe().catch(() => false);
   if (ok) showToast('Push-Benachrichtigungen aktiviert');
   else showToast('Aktivierung fehlgeschlagen oder abgelehnt');
   renderPushStatus();
 }
 
-async function disablePush() {
+async function disablePush(btn) {
+  if (btn) { btn.disabled = true; btn.textContent = 'Moment…'; }
   await Push.unsubscribe().catch(() => {});
   showToast('Push-Benachrichtigungen deaktiviert');
   renderPushStatus();

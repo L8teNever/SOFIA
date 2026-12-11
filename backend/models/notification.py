@@ -9,4 +9,6 @@ class Notification(Base):
     title      = Column(String, nullable=False)
     body       = Column(String, nullable=True)
     is_read    = Column(Boolean, default=False, nullable=False)
+    # Wohin Antippen in der Liste führt (z. B. /chat/12); alte Einträge haben keins
+    url        = Column(String, nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())

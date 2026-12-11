@@ -6,7 +6,7 @@ from backend.auth import get_current_user, require_admin
 from backend.models.user import User
 from backend.models.notification import Notification
 from backend.models.push_subscription import PushSubscription
-from backend.schemas import PushSubscriptionIn, PushUnsubscribeIn, PushNotificationIn, NotificationOut
+from backend.schemas import PushSubscriptionIn, PushUnsubscribeIn, PushNotificationIn, NotificationOut, NotificationReadMany
 from backend.config import settings
 from typing import List, Optional
 import json, asyncio, logging
@@ -99,7 +99,7 @@ async def push_to_users(db: AsyncSession, users: List[User], title: str, body: s
                         u_obj.push_subscription = None
 
     for u in users:
-        db.add(Notification(user_id=u.id, title=title, body=body))
+        db.add(Notification(user_id=u.id, title=title, body=body, url=url))
     await db.commit()
     return sent
 
@@ -185,13 +185,11 @@ async def send_notification(data: PushNotificationIn, db: AsyncSession = Depends
 
 
 @router.get("/notifications", response_model=List[NotificationOut])
-async def list_notifications(db: AsyncSession = Depends(get_db), current_user: User = Depends(get_current_user)):
-    result = await db.execute(
-        select(Notification)
-        .where(Notification.user_id == current_user.id)
-        .order_by(Notification.created_at.desc())
-        .limit(50)
-    )
+async def list_notifications(before: Optional[int] = None, db: AsyncSession = Depends(get_db), current_user: User = Depends(get_current_user)):
+    query = select(Notification).where(Notification.user_id == current_user.id)
+    if before:
+        query = query.where(Notification.id < before)   # „Ältere laden“
+    result = await db.execute(query.order_by(Notification.id.desc()).limit(50))
     return result.scalars().all()
 
 
@@ -215,6 +213,21 @@ async def mark_read(notif_id: int, db: AsyncSession = Depends(get_db), current_u
     n = result.scalar_one_or_none()
     if n:
         n.is_read = True
+        await db.commit()
+    return {"ok": True}
+
+
+@router.post("/notifications/read-many")
+async def mark_many_read(data: NotificationReadMany, db: AsyncSession = Depends(get_db), current_user: User = Depends(get_current_user)):
+    """Mehrere auf einmal, z. B. alle zusammengefassten Nachrichten eines Chats."""
+    from sqlalchemy import update
+    ids = [i for i in data.ids if isinstance(i, int)][:200]
+    if ids:
+        await db.execute(
+            update(Notification)
+            .where(Notification.user_id == current_user.id, Notification.id.in_(ids))
+            .values(is_read=True)
+        )
         await db.commit()
     return {"ok": True}
 

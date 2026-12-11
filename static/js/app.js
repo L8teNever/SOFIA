@@ -769,7 +769,11 @@ window.addEventListener('popstate', (e) => {
   }
 
   const chatDetail = document.getElementById('chat-detail-view');
-  if (chatDetail && chatDetail.style.display !== 'none' && typeof closeChatConversation === 'function') {
+  // Direkt geoeffneter Chat (z. B. aus einer Benachrichtigung): Zurueck schliesst die
+  // ganze Chat-Seite und fuehrt dorthin zurueck, woher man kam - nicht in die Chatliste.
+  const chatDirect = typeof chatOpenedFromDirectUrl !== 'undefined' && chatOpenedFromDirectUrl
+    && pageHistory.length > 1;
+  if (chatDetail && chatDetail.style.display !== 'none' && !chatDirect && typeof closeChatConversation === 'function') {
     closeChatConversation(true);
     return;
   }

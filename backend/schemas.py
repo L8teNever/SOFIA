@@ -363,8 +363,12 @@ class NotificationOut(BaseModel):
     title: str
     body: Optional[str]
     is_read: bool
+    url: Optional[str] = None
     created_at: datetime
     class Config: from_attributes = True
+
+class NotificationReadMany(BaseModel):
+    ids: List[int]
 
 # Notification Settings
 class ReminderItem(BaseModel):
