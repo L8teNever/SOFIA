@@ -1,23 +1,4 @@
 <div class="page" id="page-notifications" style="background:#f5f3f9;">
-  <div id="ph-notifications"></div>
-
-  <div class="page-scroll-1col no-scrollbar"><div class="page-inner" style="padding-bottom:32px;">
-    <!-- Push auf diesem Gerät -->
-    <div id="push-status"></div>
-
-    <!-- Alle / Ungelesen -->
-    <div id="notif-filter" style="display:none;background:#ece6f3;border-radius:16px;padding:4px;gap:4px;margin:4px 0 6px;">
-      <button class="m3-seg-btn active" data-f="all" onclick="setNotifFilter('all')" style="flex:1;">Alle</button>
-      <button class="m3-seg-btn" data-f="unread" onclick="setNotifFilter('unread')" style="flex:1;">Ungelesen<span id="notif-unread-pill" class="notif-pill"></span></button>
-    </div>
-
-    <div id="notif-list"></div>
-    <div id="notif-more" style="display:none;text-align:center;padding:8px 0 4px;">
-      <button class="m3-btn-tonal" onclick="loadOlderNotifications(this)" style="padding:10px 20px;">Ältere laden</button>
-    </div>
-  </div></div>
-</div>
-
 <style>
 #page-notifications .notif-section {
   font-size: 0.78rem; font-weight: 700; color: #6750a4; letter-spacing: 0.02em;
@@ -81,6 +62,26 @@
 }
 #page-notifications .push-card-btn.quiet { background: #f3edf7; color: #6750a4; }
 </style>
+  <div id="ph-notifications"></div>
+
+  <div class="page-scroll-1col no-scrollbar"><div class="page-inner" style="padding-bottom:32px;">
+    <!-- Push auf diesem Gerät -->
+    <div id="push-status"></div>
+
+    <!-- Alle / Ungelesen -->
+    <div id="notif-filter" style="display:none;background:#ece6f3;border-radius:16px;padding:4px;gap:4px;margin:4px 0 6px;">
+      <button class="m3-seg-btn active" data-f="all" onclick="setNotifFilter('all')" style="flex:1;">Alle</button>
+      <button class="m3-seg-btn" data-f="unread" onclick="setNotifFilter('unread')" style="flex:1;">Ungelesen<span id="notif-unread-pill" class="notif-pill"></span></button>
+    </div>
+
+    <div id="notif-list"></div>
+    <div id="notif-more" style="display:none;text-align:center;padding:8px 0 4px;">
+      <button class="m3-btn-tonal" onclick="loadOlderNotifications(this)" style="padding:10px 20px;">Ältere laden</button>
+    </div>
+  </div></div>
+</div>
+
+
 
 <script>
 document.getElementById('ph-notifications').outerHTML = pageHeader({
